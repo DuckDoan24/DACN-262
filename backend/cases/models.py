@@ -1,0 +1,127 @@
+from django.conf import settings
+from django.db import models
+
+
+class Case(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Chờ xử lý"
+        ANALYZING = "analyzing", "Đang phân tích"
+        COMPLETED = "completed", "Đã hoàn thành"
+        LOCKED = "locked", "Đã khóa"
+
+    name = models.CharField(max_length=150, unique=True)  # mã mẫu
+    description = models.TextField(null=True, blank=True)
+    test_type = models.CharField(max_length=100, blank=True, default="")  
+    sample_date = models.DateField(null=True, blank=True) 
+    magnification = models.CharField(max_length=10, null=True, blank=True)  
+    stain_type = models.CharField(max_length=100, null=True, blank=True)  
+    status = models.CharField(max_length=30, choices=Status.choices, default=Status.PENDING)
+    result = models.CharField(max_length=100, null=True, blank=True)
+    expected_result = models.CharField(max_length=100, null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_cases")
+    created_at = models.DateTimeField(auto_now_add=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="verified_cases"
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "cases"
+
+    @property
+    def is_locked(self):
+        return self.status == self.Status.LOCKED
+
+
+class FishImage(models.Model):
+    class Status(models.TextChoices):
+        UPLOADED = "uploaded", "Đã tải lên"
+        ANALYZING = "analyzing", "Đang phân tích"
+        ANALYZED = "analyzed", "Đã phân tích"
+        FAILED = "failed", "Lỗi"
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="images")
+    image_path = models.CharField(max_length=500)
+    width = models.IntegerField(default=0)
+    height = models.IntegerField(default=0)
+    status = models.CharField(max_length=30, choices=Status.choices, default=Status.UPLOADED)
+    is_modified = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "fish_images"  
+
+
+class Cell(models.Model):
+    class Classification(models.TextChoices):
+        NORMAL = "normal", "Bình thường"
+        ABNORMAL = "abnormal", "Đột biến"
+
+    image = models.ForeignKey(FishImage, on_delete=models.CASCADE, related_name="cells")
+    # {"type": "polygon", "points": [{"x": 1.0, "y": 2.0}, ...]}  
+    position = models.JSONField()
+    is_manual = models.BooleanField(default=False)
+    is_excluded = models.BooleanField(default=False)  
+    classification = models.CharField(  
+        max_length=20, choices=Classification.choices, null=True, blank=True
+    )
+
+    class Meta:
+        db_table = "cells"
+
+
+class Spot(models.Model):
+    class Color(models.TextChoices):
+        GREEN = "green", "Xanh"
+        RED = "red", "Đỏ"
+
+    image = models.ForeignKey(FishImage, on_delete=models.CASCADE, related_name="spots")
+    cell = models.ForeignKey(Cell, null=True, blank=True, on_delete=models.SET_NULL, related_name="spots")
+    position = models.JSONField()  # {"x": 1.0, "y": 2.0}
+    is_manual = models.BooleanField(default=False)
+    color = models.CharField(max_length=20, choices=Color.choices)
+
+    class Meta:
+        db_table = "spots"
+        indexes = [models.Index(fields=["image", "cell"])]
+
+
+class ClassificationRule(models.Model):  
+    case = models.OneToOneField(Case, on_delete=models.CASCADE, related_name="classification_rule")
+    channel = models.CharField(max_length=20, choices=Spot.Color.choices, default=Spot.Color.GREEN)
+    normal_spot_count = models.PositiveSmallIntegerField(default=2)
+    abnormal_min_spot_count = models.PositiveSmallIntegerField(default=3)
+
+    class Meta:
+        db_table = "classification_rules"
+
+
+class AnnotationDraft(models.Model):  
+    image = models.OneToOneField(FishImage, on_delete=models.CASCADE, related_name="draft")
+    payload = models.JSONField()
+    saved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    saved_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "annotation_drafts"
+
+
+class Report(models.Model):
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="reports")
+    format = models.CharField(max_length=20, default="pdf")
+    path = models.CharField(max_length=500)  # tương đối so với STORAGE_ROOT
+    is_draft = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "reports"
+        ordering = ["-created_at", "-id"]
+
+
+class AuditLog(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="audit_logs")
+    action = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "audit_logs"
