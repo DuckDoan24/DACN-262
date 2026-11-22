@@ -2,14 +2,34 @@ from rest_framework.permissions import BasePermission
 
 TECHNICIAN, DOCTOR = "technician", "doctor"
 
+ROLE_ALIASES = {
+    "technician": ["technician", "KTV"],
+    "doctor": ["doctor", "CG"],
+    "admin": ["admin", "AD"],
+    "KTV": ["technician", "KTV"],
+    "CG": ["doctor", "CG"],
+    "AD": ["admin", "AD"],
+}
+
 
 def role_required(*roles):
+    allowed_roles = set()
+    for r in roles:
+        if isinstance(r, (list, tuple, set)):
+            for sub_r in r:
+                allowed_roles.update(ROLE_ALIASES.get(sub_r, [sub_r]))
+        else:
+            allowed_roles.update(ROLE_ALIASES.get(r, [r]))
+
     class _RolePermission(BasePermission):
         def has_permission(self, request, view):
             user = request.user
-            return bool(user and user.is_authenticated and getattr(user, "role", None) in roles)
+            if not (user and user.is_authenticated):
+                return False
+            user_role = getattr(user, "role", None)
+            return user_role in allowed_roles
 
-    _RolePermission.__name__ = "Role_" + "_".join(roles)
+    _RolePermission.__name__ = "Role_" + "_".join(str(r) for r in roles)
     return _RolePermission
 
 
