@@ -5,11 +5,7 @@ import { useState } from "react";
 import { Pagination } from "@/components/admin/AdminShell";
 import { adminApi, errorMessage } from "@/lib/api";
 import { formatDate, initials, splitDateTime } from "@/lib/format";
-import { useDebouncedValue } from "@/lib/hooks";
-
-export function meta() {
-  return [{ title: "Nhật ký hoạt động - FISH Admin" }];
-}
+import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
 
 const PER_PAGE = 10;
 
@@ -34,6 +30,7 @@ const field =
   "h-10 rounded-lg border border-white/10 bg-transparent px-3 text-sm outline-none focus:border-blue-500/60";
 
 export default function LogsRoute() {
+  useDocumentTitle("Nhật ký hoạt động - FISH Admin");
   const [q, setQ] = useState("");
   const [range, setRange] = useState<Range>("all");
   const [page, setPage] = useState(1);

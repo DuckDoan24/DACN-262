@@ -1,13 +1,15 @@
 import {
   IconActivity,
+  IconArrowLeft,
   IconLayoutDashboard,
   IconListDetails,
   IconLogout,
   IconSparkles,
+  IconStethoscope,
   IconUsers,
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Navigate, NavLink, Outlet, useNavigate } from "react-router";
+import { Link, Navigate, NavLink, Outlet, useNavigate } from "react-router";
 
 import { authApi, getAccessToken, getSessionUser } from "@/lib/api";
 import { initials } from "@/lib/format";
@@ -23,10 +25,11 @@ export default function AdminShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  // Chưa đăng nhập thì chuyển về trang đăng nhập.
+  // Chưa đăng nhập thì chuyển về trang đăng nhập; không phải Admin thì về giao diện người dùng.
   if (!getAccessToken()) return <Navigate to="/login" replace />;
 
   const user = getSessionUser();
+  if (user?.role !== "AD") return <Navigate to="/dashboard" replace />;
   const displayName = user?.name || user?.email || "Quản trị viên";
 
   async function handleLogout() {
@@ -39,13 +42,15 @@ export default function AdminShell() {
     <div className="flex min-h-screen flex-col bg-[#020617] text-slate-100 md:flex-row">
       <aside className="flex shrink-0 flex-col border-b border-white/5 bg-[#050b1a] md:sticky md:top-0 md:h-screen md:w-[250px] md:border-r md:border-b-0">
         <div className="flex items-center gap-3 px-5 py-5 md:px-5">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-blue-600 shadow-[0_0_20px_rgba(37,99,235,0.45)]">
-            <IconActivity size={20} />
-          </div>
-          <div>
-            <div className="text-sm font-bold leading-tight">FISH</div>
-            <div className="text-[10px] tracking-[0.2em] text-slate-500">ADMIN CONSOLE</div>
-          </div>
+          <Link to="/" title="Về Landing Page" className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-blue-600 shadow-[0_0_20px_rgba(37,99,235,0.45)]">
+              <IconActivity size={20} />
+            </div>
+            <div>
+              <div className="text-sm font-bold leading-tight">FISH</div>
+              <div className="text-[10px] tracking-[0.2em] text-slate-500">ADMIN CONSOLE</div>
+            </div>
+          </Link>
           <button
             type="button"
             onClick={handleLogout}
@@ -72,6 +77,20 @@ export default function AdminShell() {
               {label}
             </NavLink>
           ))}
+          <Link
+            to="/dashboard"
+            className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-cyan-500/35 hover:text-white"
+          >
+            <IconStethoscope size={15} />
+            Xem giao diện Bác sĩ
+          </Link>
+          <Link
+            to="/"
+            className="flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
+          >
+            <IconArrowLeft size={15} />
+            Về Landing Page
+          </Link>
         </nav>
         <div className="mt-auto hidden border-t border-white/5 p-5 md:block">
           <div className="flex items-center gap-3">

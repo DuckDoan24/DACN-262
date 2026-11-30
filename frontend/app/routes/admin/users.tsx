@@ -33,11 +33,7 @@ import {
   type RoleCode,
 } from "@/lib/api";
 import { formatDate, formatLastLogin, initials } from "@/lib/format";
-import { useDebouncedValue } from "@/lib/hooks";
-
-export function meta() {
-  return [{ title: "Quản lý người dùng - FISH Admin" }];
-}
+import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
 
 const PER_PAGE = 10;
 
@@ -62,13 +58,21 @@ const FIELD_LABEL: Record<string, string> = {
 
 /** Việt hóa các thông báo mặc định (tiếng Anh) của DRF cho form tạo tài khoản. */
 function createUserErrorMessage(error: unknown): string {
-  if (error instanceof ApiError && error.status === 400 && error.data && typeof error.data === "object") {
-    const lines = Object.entries(error.data as Record<string, unknown>).flatMap(([field, value]) =>
+  if (
+    error instanceof ApiError &&
+    (error.status === 400 || error.status === 422) &&
+    error.data &&
+    typeof error.data === "object"
+  ) {
+    const raw = error.data as Record<string, unknown>;
+    const fieldErrors =
+      raw.errors && typeof raw.errors === "object" ? (raw.errors as Record<string, unknown>) : raw;
+    const lines = Object.entries(fieldErrors).flatMap(([field, value]) =>
       (Array.isArray(value) ? value : [value])
         .filter((m): m is string => typeof m === "string")
         .map((m) => {
           const label = FIELD_LABEL[field] ?? field;
-          if (/already exists|đã được sử dụng/i.test(m)) return `${label} này đã được sử dụng.`;
+          if (/already exists|đã được sử dụng|đã tồn tại/i.test(m)) return `${label} này đã được sử dụng.`;
           const min = m.match(/at least (\d+) characters/i);
           if (min) return `${label} phải có ít nhất ${min[1]} ký tự.`;
           if (/valid email/i.test(m)) return `${label} không hợp lệ.`;
@@ -117,6 +121,7 @@ function Stat({
 }
 
 export default function UsersRoute() {
+  useDocumentTitle("Quản lý người dùng - FISH Admin");
   const queryClient = useQueryClient();
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
