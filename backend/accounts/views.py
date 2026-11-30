@@ -21,6 +21,23 @@ except ImportError:
     AuditLog = None
 
 
+def _parse_int(value, default, minimum=1, maximum=100):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(parsed, maximum))
+
+
+def _write_audit(user, action: str):
+    if not AuditLog:
+        return
+    AuditLog.objects.create(
+        user=user if getattr(user, 'is_authenticated', False) else None,
+        action=action[:255],
+    )
+
+
 # =============================================================================
 # MODULE 1: XÁC THỰC & TÀI KHOẢN (STT 1 - 4)
 # =============================================================================
@@ -81,6 +98,7 @@ class ChangePasswordView(APIView):
 
         user.set_password(new_password)
         user.save()
+        _write_audit(user, f"Đổi mật khẩu tài khoản: {user.email}")
         return Response({'message': 'Đổi mật khẩu thành công!'}, status=status.HTTP_200_OK)
 
 
@@ -148,7 +166,10 @@ class AdminUserListCreateView(generics.ListCreateAPIView):
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
 
-        per_page = int(request.query_params.get('per_page') or request.query_params.get('page_size') or 10)
+        per_page = _parse_int(
+            request.query_params.get('per_page') or request.query_params.get('page_size'),
+            default=10,
+        )
         self.paginator.page_size = per_page
 
         page = self.paginate_queryset(queryset)
@@ -169,13 +190,14 @@ class AdminUserListCreateView(generics.ListCreateAPIView):
         return Response({
             'count': queryset.count(),
             'data': serializer.data,
-            'meta': {'page': 1, 'per_page': queryset.count(), 'total': queryset.count()}
+            'meta': {'page': 1, 'per_page': queryset.count(), 'total': queryset.count(), 'total_pages': 1}
         })
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        _write_audit(request.user, f"Tạo tài khoản mới: {user.email} ({user.role})")
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
@@ -198,6 +220,7 @@ class AdminUserDetailView(generics.RetrieveUpdateAPIView):
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
+        _write_audit(request.user, f"Cập nhật tài khoản: {instance.email} ({instance.role})")
         return Response(UserSerializer(instance).data, status=status.HTTP_200_OK)
 
 
@@ -227,6 +250,8 @@ class AdminUserStatusView(APIView):
             user.is_active = bool(is_active)
 
         user.save()
+        verb = "Mở khóa" if user.is_active else "Khóa"
+        _write_audit(request.user, f"{verb} tài khoản: {user.email}")
         return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
 
 
@@ -239,7 +264,7 @@ class AdminAuditLogView(APIView):
 
     def get(self, request):
         if not AuditLog:
-            return Response({'count': 0, 'data': [], 'meta': {'page': 1, 'per_page': 10, 'total': 0}})
+            return Response({'count': 0, 'data': [], 'meta': {'page': 1, 'per_page': 10, 'total': 0, 'total_pages': 1}})
 
         qs = AuditLog.objects.select_related('user').order_by('-created_at')
 
@@ -257,10 +282,16 @@ class AdminAuditLogView(APIView):
         if to_date:
             qs = qs.filter(created_at__lte=to_date)
 
-        page = int(request.query_params.get('page') or 1)
-        per_page = int(request.query_params.get('per_page') or request.query_params.get('page_size') or 15)
+        page = _parse_int(request.query_params.get('page'), default=1, minimum=1, maximum=10000)
+        per_page = _parse_int(
+            request.query_params.get('per_page') or request.query_params.get('page_size'),
+            default=15,
+            minimum=1,
+            maximum=100,
+        )
 
         total_count = qs.count()
+        total_pages = max(1, (total_count + per_page - 1) // per_page)
         start = (page - 1) * per_page
         end = start + per_page
         logs = qs[start:end]
@@ -281,6 +312,7 @@ class AdminAuditLogView(APIView):
             'meta': {
                 'page': page,
                 'per_page': per_page,
-                'total': total_count
+                'total': total_count,
+                'total_pages': total_pages,
             }
         }, status=status.HTTP_200_OK)

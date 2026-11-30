@@ -9,13 +9,19 @@ db.sqlite3-journal
 
 # Environment & Virtualenv
 .env
+.env.local
 venv/
 env/
 ENV/
 
-# Django media & static
+# Django media, static & generated storage (images/reports)
 media/
 staticfiles/
+storage/
+
+# Frontend build & dependencies
+node_modules/
+dist/
 
 # IDE & Editor files
 .vscode/
