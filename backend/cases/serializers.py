@@ -1,5 +1,8 @@
 import math
+from pathlib import Path
 
+from django.conf import settings
+from django.db.models import Q
 from rest_framework import serializers
 
 from .models import Case, Cell, ClassificationRule, FishImage, Report, Spot
@@ -36,20 +39,102 @@ def check_in_image(image: FishImage, point):
 
 # ---------- Đọc ----------
 class CaseSerializer(serializers.ModelSerializer):
+    images = serializers.SerializerMethodField()
+
     class Meta:
         model = Case
         fields = [
-            "id", "name", "description", "test_type", "sample_date", "magnification", "stain_type",
-            "status", "result", "expected_result", "created_by", "created_at", "verified_by", "verified_at",
+            "id", "case_code", "name", "description", "test_type", "sample_date", "sample_collected_at",
+            "magnification", "stain_type", "status", "is_locked", "result", "expected_result", "created_by",
+            "created_at", "updated_at", "verified_by", "verified_at", "images",
         ]
+        read_only_fields = ["id", "is_locked", "created_by", "created_at", "updated_at", "verified_by", "verified_at"]
+
+    def get_images(self, obj):
+        return FishImageSerializer(obj.images.all().order_by("id"), many=True).data
+
+
+class CaseMetadataSerializer(serializers.ModelSerializer):
+    case_code = serializers.CharField(max_length=150, required=False)
+    name = serializers.CharField(max_length=150, required=False)
+
+    class Meta:
+        model = Case
+        fields = [
+            "case_code", "name", "description", "test_type", "sample_date", "sample_collected_at",
+            "magnification", "stain_type",
+        ]
+
+    def validate(self, attrs):
+        code = attrs.get("case_code", attrs.get("name"))
+        if code is None and self.instance is None:
+            raise serializers.ValidationError({"case_code": ["Trường này là bắt buộc."]})
+        if code is not None:
+            duplicate = Case.objects.filter(Q(case_code=code) | Q(name=code))
+            if self.instance is not None:
+                duplicate = duplicate.exclude(pk=self.instance.pk)
+            if duplicate.exists():
+                raise serializers.ValidationError({"case_code": ["Mã hồ sơ đã tồn tại."]})
+            attrs["case_code"] = code
+            attrs["name"] = code
+        elif self.instance is not None:
+            attrs["case_code"] = self.instance.case_code or self.instance.name
+            attrs["name"] = attrs["case_code"]
+        return attrs
+
+    def create(self, validated_data):
+        code = validated_data.get("case_code") or validated_data.get("name")
+        validated_data["case_code"] = code
+        validated_data["name"] = code
+        return super().create(validated_data)
 
 
 class FishImageSerializer(serializers.ModelSerializer):
     case_id = serializers.IntegerField(read_only=True)
+    original_file = serializers.FileField(read_only=True)
 
     class Meta:
         model = FishImage
-        fields = ["id", "case_id", "image_path", "width", "height", "status", "is_modified", "created_at"]
+        fields = [
+            "id", "case_id", "original_file", "image_path", "width", "height", "status", "is_modified",
+            "analysis_result", "uploaded_at", "created_at",
+        ]
+
+
+class FishImageUploadSerializer(serializers.Serializer):
+    original_file = serializers.FileField()
+
+    def validate_original_file(self, value):
+        allowed_extensions = {".png", ".tif", ".tiff"}
+        if Path(value.name).suffix.lower() not in allowed_extensions:
+            raise serializers.ValidationError("Chỉ chấp nhận ảnh .png, .tif hoặc .tiff.")
+        max_size = getattr(settings, "FISH_IMAGE_MAX_SIZE", 20 * 1024 * 1024)
+        if value.size > max_size:
+            raise serializers.ValidationError(f"Kích thước ảnh vượt quá giới hạn {max_size} byte.")
+        return value
+
+
+class CaseStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Case.Status.choices)
+
+
+class AIAnalysisCellSerializer(serializers.Serializer):
+    position = PolygonSerializer()
+    is_excluded = serializers.BooleanField(default=False)
+    classification = serializers.ChoiceField(
+        choices=Cell.Classification.choices, required=False, allow_null=True, default=None
+    )
+
+
+class AIAnalysisSpotSerializer(serializers.Serializer):
+    position = PointSerializer()
+    color = serializers.ChoiceField(choices=Spot.Color.choices)
+
+
+class AIResultsSerializer(serializers.Serializer):
+    cells = AIAnalysisCellSerializer(many=True, required=False, default=list)
+    spots = AIAnalysisSpotSerializer(many=True, required=False, default=list)
+    summary = serializers.DictField(required=False, default=dict)
 
 
 class CellSerializer(serializers.ModelSerializer):

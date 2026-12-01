@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.db import models
+from django.core.validators import FileExtensionValidator
+from django.utils import timezone
 
 
 class Case(models.Model):
@@ -10,14 +12,18 @@ class Case(models.Model):
         LOCKED = "locked", "Đã khóa"
 
     name = models.CharField(max_length=150, unique=True)  # mã mẫu
+    case_code = models.CharField(max_length=150, unique=True)
     description = models.TextField(null=True, blank=True)
     test_type = models.CharField(max_length=100, blank=True, default="")  
     sample_date = models.DateField(null=True, blank=True) 
+    sample_collected_at = models.DateTimeField(null=True, blank=True)
     magnification = models.CharField(max_length=10, null=True, blank=True)  
     stain_type = models.CharField(max_length=100, null=True, blank=True)  
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.PENDING)
+    is_locked = models.BooleanField(default=False)
     result = models.CharField(max_length=100, null=True, blank=True)
     expected_result = models.CharField(max_length=100, null=True, blank=True)
+    updated_at = models.DateTimeField(default=timezone.now)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_cases")
     created_at = models.DateTimeField(auto_now_add=True)
     verified_by = models.ForeignKey(
@@ -28,9 +34,24 @@ class Case(models.Model):
     class Meta:
         db_table = "cases"
 
-    @property
-    def is_locked(self):
-        return self.status == self.Status.LOCKED
+    def save(self, *args, **kwargs):
+        self.updated_at = timezone.now()
+        if not self.case_code and self.name:
+            self.case_code = self.name
+        if not self.name and self.case_code:
+            self.name = self.case_code
+        if self.status == self.Status.LOCKED:
+            self.is_locked = True
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = set(update_fields)
+            update_fields.add("updated_at")
+            if "status" in update_fields and self.status == self.Status.LOCKED:
+                update_fields.add("is_locked")
+            if "name" in update_fields and not self.case_code:
+                update_fields.add("case_code")
+            kwargs["update_fields"] = update_fields
+        super().save(*args, **kwargs)
 
 
 class FishImage(models.Model):
@@ -41,11 +62,18 @@ class FishImage(models.Model):
         FAILED = "failed", "Lỗi"
 
     case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name="images")
-    image_path = models.CharField(max_length=500)
+    original_file = models.FileField(
+        upload_to="fish_images/%Y/%m/",
+        blank=True,
+        validators=[FileExtensionValidator(allowed_extensions=["png", "tif", "tiff"])],
+    )
+    image_path = models.CharField(max_length=500, blank=True, default="")
     width = models.IntegerField(default=0)
     height = models.IntegerField(default=0)
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.UPLOADED)
     is_modified = models.BooleanField(default=False)
+    analysis_result = models.JSONField(default=dict, blank=True)
+    uploaded_at = models.DateTimeField(default=timezone.now, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
