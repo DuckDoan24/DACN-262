@@ -1,28 +1,39 @@
-# Python cache
+# Python / Django
 __pycache__/
 *.py[cod]
 *$py.class
-
-# Database
-db.sqlite3
-db.sqlite3-journal
-
-# Environment & Virtualenv
-.env
+.venv/
 venv/
 env/
 ENV/
-
-# Django media & static
+*.sqlite3
+db.sqlite3*
 media/
 staticfiles/
+.pytest_cache/
+.coverage
+*.log
 
-# IDE & Editor files
+# Frontend not included in this branch push
+frontend/
+frontend/admin/
+
+# Node / Frontend build artifacts
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment files (keep shared examples)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# IDE / OS files
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# OS files
-Thumbs.db
 .DS_Store
+Thumbs.db

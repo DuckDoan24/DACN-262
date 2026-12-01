@@ -1,3 +1,5 @@
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
@@ -13,6 +15,9 @@ urlpatterns = [
     # Module 5 & 6: Canvas ảnh FISH và Báo cáo (STT 23 - 39)
     path("api/v1/", include("cases.urls")),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 admin.site.site_header = "FISH CYTOGENETICS CDSS - QUẢN TRỊ HỆ THỐNG"
 admin.site.site_title = "Quản Trị FISH CDSS"
