@@ -35,7 +35,7 @@ export default function LoginRoute() {
     onError: (e) => setError(errorMessage(e)),
   });
 
-  if (getAccessToken() && !login.isPending) {
+  if (!isDemo && getAccessToken() && !login.isPending) {
     return <Navigate to={homePathForRole(getSessionUser()?.role)} replace />;
   }
 
