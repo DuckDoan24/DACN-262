@@ -4,13 +4,58 @@ import {
   IconCheck,
   IconFileText,
   IconHeart,
+  IconMicroscope,
   IconPlayerPlay,
+  IconShield,
   IconSparkles,
+  IconStethoscope,
   IconUserCheck,
 } from "@tabler/icons-react";
-import { Link } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router";
 
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { authApi, errorMessage } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/hooks";
+
+const DEMO_ROLES = [
+  {
+    role: "CG",
+    title: "Bác sĩ / Chuyên gia y tế",
+    desc: "Kiểm duyệt kết quả AI, chỉnh sửa nhân/đốm trên Canvas, phân loại, khóa ca và xuất PDF.",
+    email: "doctor@fishcdss.vn",
+    pass: "Doctor@123456",
+    home: "/dashboard",
+    icon: IconStethoscope,
+    accent: "border-cyan-500/35 bg-cyan-500/10 text-cyan-300",
+  },
+  {
+    role: "KTV",
+    title: "Kỹ thuật viên PTN",
+    desc: "Tạo hồ sơ ca xét nghiệm, tải ảnh FISH đa kênh, chạy phân tích AI và xuất dữ liệu CSV/JSON.",
+    email: "tech@fishcdss.vn",
+    pass: "Tech@123456",
+    home: "/dashboard",
+    icon: IconMicroscope,
+    accent: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
+  },
+  {
+    role: "AD",
+    title: "Quản trị viên hệ thống",
+    desc: "Quản lý tài khoản nhân sự, phân quyền, cấu hình AI và theo dõi nhật ký hệ thống.",
+    email: "admin@fishcdss.vn",
+    pass: "Admin@123456",
+    home: "/monitoring",
+    icon: IconShield,
+    accent: "border-blue-500/35 bg-blue-500/10 text-blue-300",
+  },
+];
 
 const FEATURES = [
   {
@@ -34,6 +79,25 @@ const BAR_HEIGHTS = [58, 92, 46, 76, 36];
 
 export default function LandingRoute() {
   useDocumentTitle("FISH Diagnostic - Hỗ trợ Chẩn đoán Ảnh Huỳnh quang FISH");
+  const navigate = useNavigate();
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [loadingRole, setLoadingRole] = useState<string | null>(null);
+  const [demoError, setDemoError] = useState("");
+
+  async function enterDemo(acc: (typeof DEMO_ROLES)[number]) {
+    setDemoError("");
+    setLoadingRole(acc.role);
+    try {
+      await authApi.login(acc.email, acc.pass);
+      setDemoOpen(false);
+      navigate(acc.home);
+    } catch (err) {
+      setDemoError(errorMessage(err));
+    } finally {
+      setLoadingRole(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100">
       {/* Header */}
@@ -60,16 +124,10 @@ export default function LandingRoute() {
 
           <div className="flex items-center gap-3">
             <Link
-              to="/login?demo=1"
-              className="px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:text-white"
-            >
-              Đăng nhập
-            </Link>
-            <Link
-              to="/login?demo=1"
+              to="/login"
               className="rounded-lg bg-[#67e8f9] px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_0_20px_rgba(103,232,249,0.28)] transition-colors hover:bg-cyan-300"
             >
-              Đăng ký dùng thử
+              Đăng nhập
             </Link>
           </div>
         </div>
@@ -104,21 +162,25 @@ export default function LandingRoute() {
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
-                to="/login?demo=1"
+                to="/login"
                 className="inline-flex items-center gap-2 rounded-lg bg-[#67e8f9] px-5 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(103,232,249,0.3)] transition-colors hover:bg-cyan-300"
               >
                 Bắt đầu ngay
                 <IconArrowRight size={15} />
               </Link>
-              <Link
-                to="/login?demo=1"
+              <button
+                type="button"
+                onClick={() => {
+                  setDemoError("");
+                  setDemoOpen(true);
+                }}
                 className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-[#0b1324] px-5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-white/20 hover:bg-[#111c33]"
               >
                 <span className="flex size-4 items-center justify-center rounded bg-blue-500/20 text-blue-400">
                   <IconPlayerPlay size={10} />
                 </span>
                 Xem Demo
-              </Link>
+              </button>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center gap-6 text-[11px] text-slate-500">
@@ -260,6 +322,57 @@ export default function LandingRoute() {
           </a>
         </div>
       </footer>
+
+      <Dialog open={demoOpen} onOpenChange={setDemoOpen}>
+        <DialogContent
+          overlayClassName="bg-[#020617]/80 backdrop-blur-[8px]"
+          className="max-w-[500px] rounded-2xl border border-white/10 bg-[#0d1524] text-slate-100"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-white">
+              Chọn vai trò trải nghiệm Demo
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-400">
+              Hệ thống sẽ tự động đăng nhập vào tài khoản mẫu tương ứng để bạn trải nghiệm ngay.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 space-y-2.5">
+            {DEMO_ROLES.map((acc) => {
+              const Icon = acc.icon;
+              const busy = loadingRole === acc.role;
+              return (
+                <button
+                  key={acc.role}
+                  type="button"
+                  disabled={loadingRole !== null}
+                  onClick={() => void enterDemo(acc)}
+                  className="flex w-full items-start gap-3.5 rounded-xl border border-white/10 bg-[#08101d] p-3.5 text-left transition-colors hover:border-cyan-500/40 hover:bg-[#0d182b] disabled:opacity-60"
+                >
+                  <div
+                    className={`flex size-10 shrink-0 items-center justify-center rounded-xl border ${acc.accent}`}
+                  >
+                    <Icon size={18} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-white">{acc.title}</span>
+                      <span className="text-[11px] font-medium text-cyan-400">
+                        {busy ? "Đang vào..." : "Vào ngay →"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{acc.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+            {demoError && (
+              <p role="alert" className="pt-1 text-xs text-rose-400">
+                {demoError}
+              </p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

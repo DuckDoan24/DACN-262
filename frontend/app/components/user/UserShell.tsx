@@ -4,12 +4,14 @@ import {
   IconChartBar,
   IconFolder,
   IconHome,
+  IconKey,
   IconLogout,
-  IconShield,
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useNavigate } from "react-router";
 
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 import { authApi, getAccessToken, getSessionUser, ROLE_LABEL } from "@/lib/api";
 import { initials } from "@/lib/format";
 
@@ -22,12 +24,15 @@ const NAV = [
 export default function UserShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [pwdOpen, setPwdOpen] = useState(false);
 
   if (!getAccessToken()) return <Navigate to="/login" replace />;
 
   const user = getSessionUser();
+  if (user?.role === "AD") return <Navigate to="/monitoring" replace />;
   const displayName = user?.name || user?.email || "Bác sĩ Minh Anh";
   const roleTitle = user ? (ROLE_LABEL[user.role] ?? user.role_display) : "Chuyên gia y tế";
+  const navItems = user?.role === "KTV" ? NAV.filter((item) => item.to !== "/reports") : NAV;
 
   async function handleLogout() {
     await authApi.logout();
@@ -48,18 +53,28 @@ export default function UserShell() {
               <div className="text-[10px] text-slate-500">Medical Intelligence</div>
             </div>
           </Link>
-          <button
-            type="button"
-            onClick={handleLogout}
-            aria-label="Đăng xuất"
-            className="ml-auto flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white md:hidden"
-          >
-            <IconLogout size={16} />
-          </button>
+          <div className="ml-auto flex items-center gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Đăng xuất"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconLogout size={16} />
+            </button>
+          </div>
         </div>
 
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:mt-3 md:flex-col md:gap-1.5 md:px-4 md:pb-0">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -76,15 +91,6 @@ export default function UserShell() {
             </NavLink>
           ))}
 
-          {user?.role === "AD" && (
-            <Link
-              to="/monitoring"
-              className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-blue-500/30 hover:text-white"
-            >
-              <IconShield size={15} />
-              Về trang Quản trị
-            </Link>
-          )}
           <Link
             to="/"
             className="mt-1 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
@@ -105,6 +111,15 @@ export default function UserShell() {
             </div>
             <button
               type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
+            <button
+              type="button"
               onClick={handleLogout}
               aria-label="Đăng xuất"
               title="Đăng xuất"
@@ -119,6 +134,7 @@ export default function UserShell() {
       <main className="min-w-0 flex-1 px-4 py-8 md:px-10">
         <Outlet />
       </main>
+      <ChangePasswordModal open={pwdOpen} onOpenChange={setPwdOpen} />
     </div>
   );
 }

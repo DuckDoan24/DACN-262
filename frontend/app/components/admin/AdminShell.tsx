@@ -1,16 +1,18 @@
 import {
   IconActivity,
   IconArrowLeft,
+  IconKey,
   IconLayoutDashboard,
   IconListDetails,
   IconLogout,
   IconSparkles,
-  IconStethoscope,
   IconUsers,
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useNavigate } from "react-router";
 
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 import { authApi, getAccessToken, getSessionUser } from "@/lib/api";
 import { initials } from "@/lib/format";
 
@@ -24,6 +26,7 @@ const NAV = [
 export default function AdminShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [pwdOpen, setPwdOpen] = useState(false);
 
   // Chưa đăng nhập thì chuyển về trang đăng nhập; không phải Admin thì về giao diện người dùng.
   if (!getAccessToken()) return <Navigate to="/login" replace />;
@@ -51,14 +54,24 @@ export default function AdminShell() {
               <div className="text-[10px] tracking-[0.2em] text-slate-500">ADMIN CONSOLE</div>
             </div>
           </Link>
-          <button
-            type="button"
-            onClick={handleLogout}
-            aria-label="Đăng xuất"
-            className="ml-auto flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white md:hidden"
-          >
-            <IconLogout size={16} />
-          </button>
+          <div className="ml-auto flex items-center gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Đăng xuất"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconLogout size={16} />
+            </button>
+          </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:mt-4 md:flex-col md:gap-2 md:px-5 md:pb-0">
           {NAV.map(({ to, label, icon: Icon }) => (
@@ -78,15 +91,8 @@ export default function AdminShell() {
             </NavLink>
           ))}
           <Link
-            to="/dashboard"
-            className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-cyan-500/35 hover:text-white"
-          >
-            <IconStethoscope size={15} />
-            Xem giao diện Bác sĩ
-          </Link>
-          <Link
             to="/"
-            className="flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
+            className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
           >
             <IconArrowLeft size={15} />
             Về Landing Page
@@ -105,6 +111,15 @@ export default function AdminShell() {
             </div>
             <button
               type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
+            <button
+              type="button"
               onClick={handleLogout}
               aria-label="Đăng xuất"
               title="Đăng xuất"
@@ -118,6 +133,7 @@ export default function AdminShell() {
       <main className="min-w-0 flex-1 px-4 py-8 md:px-12">
         <Outlet />
       </main>
+      <ChangePasswordModal open={pwdOpen} onOpenChange={setPwdOpen} />
     </div>
   );
 }

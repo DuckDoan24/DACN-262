@@ -1,9 +1,9 @@
 import { IconActivity } from "@tabler/icons-react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { authApi, errorMessage, getAccessToken, getSessionUser } from "@/lib/api";
+import { authApi, errorMessage, getAccessToken, getSessionUser, ROLE_LABEL } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/hooks";
 
 const field =
@@ -12,6 +12,7 @@ const field =
 const DEMO_ACCOUNTS = [
   { label: "Admin (AD)", email: "admin@fishcdss.vn", pass: "Admin@123456" },
   { label: "Bác sĩ (CG)", email: "doctor@fishcdss.vn", pass: "Doctor@123456" },
+  { label: "Chuyên viên PTN (KTV)", email: "tech@fishcdss.vn", pass: "Tech@123456" },
 ];
 
 function homePathForRole(role?: string): string {
@@ -21,12 +22,17 @@ function homePathForRole(role?: string): string {
 export default function LoginRoute() {
   useDocumentTitle("Đăng nhập - FISH Diagnostic");
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const isDemo = searchParams.get("demo") === "1";
 
   const [identifier, setIdentifier] = useState(isDemo ? "doctor@fishcdss.vn" : "");
   const [password, setPassword] = useState(isDemo ? "Doctor@123456" : "");
   const [error, setError] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState(() =>
+    getAccessToken() ? getSessionUser() : null,
+  );
 
   // POST /auth/login
   const login = useMutation({
@@ -35,8 +41,10 @@ export default function LoginRoute() {
     onError: (e) => setError(errorMessage(e)),
   });
 
-  if (!isDemo && getAccessToken() && !login.isPending) {
-    return <Navigate to={homePathForRole(getSessionUser()?.role)} replace />;
+  async function handleLogoutCurrent() {
+    await authApi.logout();
+    queryClient.clear();
+    setCurrentUser(null);
   }
 
   return (
@@ -60,6 +68,30 @@ export default function LoginRoute() {
         </div>
         <h1 className="mt-6 text-2xl font-bold">Đăng nhập</h1>
         <p className="mt-1 text-sm text-slate-500">Chọn nhanh tài khoản demo hoặc nhập thông tin bên dưới.</p>
+
+        {currentUser && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3.5 py-2.5 text-xs">
+            <div className="text-slate-200">
+              Đang đăng nhập: <span className="font-semibold text-white">{currentUser.name}</span>{" "}
+              <span className="text-cyan-300">({ROLE_LABEL[currentUser.role] ?? currentUser.role})</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to={homePathForRole(currentUser.role)}
+                className="font-semibold text-cyan-300 hover:underline"
+              >
+                Vào ngay
+              </Link>
+              <button
+                type="button"
+                onClick={() => void handleLogoutCurrent()}
+                className="text-slate-400 hover:text-white"
+              >
+                Đăng xuất
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Quick demo account switcher */}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -98,7 +130,16 @@ export default function LoginRoute() {
           />
         </label>
         <label className="mt-4 flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
-          Mật khẩu
+          <div className="flex items-center justify-between">
+            <span>Mật khẩu</span>
+            <button
+              type="button"
+              onClick={() => setForgotOpen((v) => !v)}
+              className="text-xs font-medium text-cyan-400 hover:underline"
+            >
+              Quên mật khẩu?
+            </button>
+          </div>
           <input
             required
             type="password"
@@ -108,6 +149,13 @@ export default function LoginRoute() {
             className={field}
           />
         </label>
+
+        {forgotOpen && (
+          <p className="mt-3 rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs leading-relaxed text-cyan-200">
+            Hệ thống y tế nội bộ không hỗ trợ tự đặt lại mật khẩu. Vui lòng liên hệ Quản trị viên
+            (Admin) để được cấp lại quyền truy cập.
+          </p>
+        )}
 
         {error && (
           <p role="alert" className="mt-4 text-sm text-rose-400">

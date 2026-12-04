@@ -1,83 +1,57 @@
-import { IconArrowUpRight, IconDownload, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconArrowUpRight, IconPlus, IconSearch } from "@tabler/icons-react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 
 import UploadModal from "@/components/user/UploadModal";
+import { casesApi, errorMessage, getSessionUser, type CaseItem, type CaseStatus } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import { useDocumentTitle } from "@/lib/hooks";
-import {
-  CASE_STATUS_META,
-  loadCases,
-  saveCases,
-  type CaseStatus,
-  type FishCase,
-} from "@/lib/user-data";
+import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
 
 const card = "rounded-2xl border border-white/8 bg-[#0c1526]";
 const selectCls =
   "h-9 rounded-lg border border-white/10 bg-[#09111f] px-3 text-xs text-slate-200 outline-none focus:border-cyan-500/60";
 
+const STATUS_META: Record<CaseStatus, { label: string; dot: string; text: string }> = {
+  pending: { label: "Chờ xử lý", dot: "bg-amber-400", text: "text-amber-400" },
+  analyzing: { label: "Đang phân tích", dot: "bg-cyan-400", text: "text-cyan-400" },
+  completed: { label: "Đã hoàn thành", dot: "bg-emerald-400", text: "text-emerald-400" },
+  locked: { label: "Đã khóa", dot: "bg-slate-400", text: "text-slate-300" },
+};
+
 export default function MyCasesRoute() {
   useDocumentTitle("Quản lý Ca xét nghiệm - FISH Diagnostic");
-  const [cases, setCases] = useState<FishCase[]>(loadCases);
+  const isTechnician = getSessionUser()?.role === "KTV";
   const [tab, setTab] = useState<"all" | CaseStatus>("all");
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q.trim());
   const [testType, setTestType] = useState("all");
-  const [minConfidence, setMinConfidence] = useState("0");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [uploadOpen, setUploadOpen] = useState(false);
 
-  const pendingCount = cases.filter((c) => c.status === "pending").length;
+  const casesQuery = useQuery({
+    queryKey: ["cases", { status: tab === "all" ? undefined : tab, q: debouncedQ }],
+    queryFn: () =>
+      casesApi.listCases({
+        ...(tab !== "all" ? { status: tab } : {}),
+        ...(debouncedQ ? { q: debouncedQ } : {}),
+      }),
+  });
 
-  const filtered = cases
-    .filter((c) => (tab === "all" ? true : c.status === tab))
-    .filter((c) => (testType === "all" ? true : c.testType === testType))
-    .filter((c) => c.confidence >= Number(minConfidence))
-    .filter((c) => {
-      if (!q.trim()) return true;
-      const needle = q.trim().toLowerCase();
-      return (
-        c.code.toLowerCase().includes(needle) ||
-        c.patientName.toLowerCase().includes(needle) ||
-        c.testType.toLowerCase().includes(needle)
-      );
-    });
-
+  const allCases: CaseItem[] = casesQuery.data ?? [];
+  const filtered = allCases.filter((c) => (testType === "all" ? true : c.test_type === testType));
   const rows = sortOrder === "oldest" ? [...filtered].reverse() : filtered;
-
-  function handleCreated(newCase: FishCase) {
-    const next = [newCase, ...cases];
-    setCases(next);
-    saveCases(next);
-  }
-
-  function handleExportCsv() {
-    const header = ["Ma ho so", "Benh nhan", "Loai xet nghiem", "Do tin cay AI", "Trang thai"];
-    const lines = [
-      header.join(","),
-      ...rows.map((r) =>
-        [r.code, `"${r.patientName}"`, r.testType, `${r.confidence}%`, CASE_STATUS_META[r.status].label].join(","),
-      ),
-    ];
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "danh-sach-ca-fish.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
 
   const tabs: { key: "all" | CaseStatus; label: string }[] = [
     { key: "all", label: "Tất cả ca" },
-    { key: "pending", label: `Chờ xác nhận (${pendingCount})` },
+    { key: "pending", label: "Chờ xử lý" },
     { key: "analyzing", label: "Đang phân tích" },
     { key: "completed", label: "Đã hoàn thành" },
+    { key: "locked", label: "Đã khóa" },
   ];
 
   return (
     <div className="mx-auto max-w-[1094px]">
-      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold tracking-[0.2em] text-cyan-400">
@@ -97,18 +71,20 @@ export default function MyCasesRoute() {
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Tìm theo mã hồ sơ hoặc tên..."
+              placeholder="Tìm theo mã hồ sơ hoặc mô tả..."
               className="h-10 w-full rounded-xl border border-white/10 bg-[#0c1526] pr-3 pl-9 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setUploadOpen(true)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 hover:bg-cyan-300"
-          >
-            <IconPlus size={15} />
-            Tải ảnh mới
-          </button>
+          {isTechnician && (
+            <button
+              type="button"
+              onClick={() => setUploadOpen(true)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 hover:bg-cyan-300"
+            >
+              <IconPlus size={15} />
+              Tải ảnh mới
+            </button>
+          )}
         </div>
       </div>
 
@@ -155,106 +131,89 @@ export default function MyCasesRoute() {
             aria-label="Ngày tải lên"
             className={selectCls}
           >
-            <option value="newest">Ngày tải lên (Gần nhất)</option>
-            <option value="oldest">Ngày tải lên (Cũ nhất)</option>
-          </select>
-
-          <select
-            value={minConfidence}
-            onChange={(e) => setMinConfidence(e.target.value)}
-            aria-label="Độ tin cậy AI"
-            className={selectCls}
-          >
-            <option value="0">Độ tin cậy AI (Tất cả)</option>
-            <option value="95">Trên 95% tin cậy</option>
-            <option value="98">Trên 98% tin cậy</option>
+            <option value="newest">Ngày tạo (Mới nhất)</option>
+            <option value="oldest">Ngày tạo (Cũ nhất)</option>
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-[#09111f] px-3.5 text-xs font-semibold text-slate-300 hover:border-white/25 hover:text-white"
-        >
-          <IconDownload size={14} />
-          Xuất danh sách
-        </button>
+        <span className="text-xs text-slate-500">{rows.length} hồ sơ</span>
       </div>
 
-      {/* Cases Table */}
+      {/* Table */}
       <div className={`${card} mt-5 overflow-hidden`}>
+        {casesQuery.isError && (
+          <p className="border-b border-rose-500/20 bg-rose-500/10 px-5 py-3 text-xs text-rose-300">
+            {errorMessage(casesQuery.error)}
+          </p>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[740px] text-left">
             <thead>
               <tr className="border-b border-white/5 text-[10px] tracking-[0.15em] text-slate-500">
                 <th className="px-5 py-4 font-medium">MÃ HỒ SƠ</th>
-                <th className="px-4 py-4 font-medium">TÊN BỆNH NHÂN</th>
+                <th className="px-4 py-4 font-medium">MÔ TẢ / BỆNH NHÂN</th>
                 <th className="px-4 py-4 font-medium">LOẠI XÉT NGHIỆM</th>
-                <th className="px-4 py-4 font-medium">TÍN HIỆU PHÁT HIỆN</th>
+                <th className="px-4 py-4 font-medium">SỐ ẢNH</th>
                 <th className="px-4 py-4 font-medium">TRẠNG THÁI</th>
                 <th className="px-5 py-4 text-right font-medium">THAO TÁC</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {casesQuery.isPending && (
                 <tr>
                   <td colSpan={6} className="px-5 py-12 text-center text-xs text-slate-500">
-                    Không tìm thấy ca xét nghiệm phù hợp.
+                    Đang tải dữ liệu...
                   </td>
                 </tr>
-              ) : (
-                rows.map((c) => {
-                  const meta = CASE_STATUS_META[c.status];
-                  return (
-                    <tr
-                      key={c.id}
-                      className="border-b border-white/5 transition-colors last:border-b-0 hover:bg-white/[0.02]"
-                    >
-                      <td className="px-5 py-4 text-xs font-bold text-white">{c.code}</td>
-                      <td className="px-4 py-4 text-sm text-slate-200">{c.patientName}</td>
-                      <td className="px-4 py-4">
-                        <span className="rounded-md border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-                          {c.testType}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-xs text-slate-300">
-                        {c.confidence.toFixed(1)}% tin cậy
-                      </td>
-                      <td className="px-4 py-4">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                          <span className={`size-1.5 rounded-full ${meta.dot}`} />
-                          <span
-                            className={
-                              c.status === "completed"
-                                ? "text-emerald-400"
-                                : c.status === "analyzing"
-                                  ? "text-cyan-400"
-                                  : "text-amber-400"
-                            }
-                          >
-                            {meta.label}
-                          </span>
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-right">
-                        <Link
-                          to={`/cases/${c.id}`}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-400 hover:text-cyan-300"
-                        >
-                          Xem & Hiệu chỉnh
-                          <IconArrowUpRight size={14} />
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })
               )}
+              {!casesQuery.isPending && rows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-12 text-center text-xs text-slate-500">
+                    Chưa có ca xét nghiệm nào. Bấm &quot;Tải ảnh mới&quot; để tạo hồ sơ đầu tiên.
+                  </td>
+                </tr>
+              )}
+              {rows.map((c) => {
+                const meta = STATUS_META[c.status];
+                return (
+                  <tr
+                    key={c.id}
+                    className="border-b border-white/5 transition-colors last:border-b-0 hover:bg-white/[0.02]"
+                  >
+                    <td className="px-5 py-4 text-xs font-bold text-white">{c.case_code || c.name}</td>
+                    <td className="px-4 py-4 text-sm text-slate-200">
+                      {c.description || "Chưa có mô tả"}
+                    </td>
+                    <td className="px-4 py-4">
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+                        {c.test_type || "FISH"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-4 text-xs text-slate-300">{c.images.length} ảnh</td>
+                    <td className="px-4 py-4">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                        <span className={`size-1.5 rounded-full ${meta.dot}`} />
+                        <span className={meta.text}>{meta.label}</span>
+                      </span>
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      <Link
+                        to={`/cases/${c.id}`}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-400 hover:text-cyan-300"
+                      >
+                        Xem & Hiệu chỉnh
+                        <IconArrowUpRight size={14} />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
-      <UploadModal open={uploadOpen} onOpenChange={setUploadOpen} onCreated={handleCreated} />
+      <UploadModal open={uploadOpen} onOpenChange={setUploadOpen} />
     </div>
   );
 }

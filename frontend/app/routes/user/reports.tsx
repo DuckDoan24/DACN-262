@@ -1,5 +1,7 @@
-import { IconDownload, IconPencil, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useState } from "react";
+import { IconDownload, IconEye, IconPlus, IconSearch } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { Navigate } from "react-router";
 
 import {
   Dialog,
@@ -8,114 +10,120 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { getSessionUser } from "@/lib/api";
+import { casesApi, errorMessage, getSessionUser, reportsApi, type CaseItem, type ReportItem } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/hooks";
-import {
-  loadCases,
-  loadReports,
-  saveReports,
-  type DiagnosticReport,
-} from "@/lib/user-data";
+
+interface EnrichedReport extends ReportItem {
+  caseCode: string;
+  patientDesc: string;
+  testType: string;
+}
 
 const card = "rounded-2xl border border-white/8 bg-[#0c1526]";
 const selectCls =
   "h-10 rounded-xl border border-white/10 bg-[#0c1526] px-3 text-xs text-slate-200 outline-none focus:border-cyan-500/60";
 
-function downloadPrintableReport(report: DiagnosticReport) {
-  const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"/><title>Báo cáo ${report.code}</title>
-  <style>body{font-family:Arial,sans-serif;padding:36px;color:#0f172a;max-width:720px;margin:auto}
-  h1{font-size:20px;margin-bottom:4px} .sub{color:#64748b;font-size:13px}
-  table{width:100%;border-collapse:collapse;margin-top:20px} td{padding:10px;border:1px solid #cbd5e1;font-size:14px}
-  .k{font-weight:bold;background:#f8fafc;width:35%}</style></head>
-  <body><h1>PHIẾU KẾT QUẢ XÉT NGHIỆM HUỲNH QUANG FISH</h1>
-  <div class="sub">FISH Diagnostic CDSS · Mã báo cáo: ${report.code}</div>
-  <table>
-    <tr><td class="k">Bệnh nhân</td><td>${report.patientName}</td></tr>
-    <tr><td class="k">Loại xét nghiệm</td><td>${report.testType}</td></tr>
-    <tr><td class="k">Kết luận chẩn đoán</td><td><strong>${report.conclusion}</strong></td></tr>
-    <tr><td class="k">Trạng thái</td><td>${report.status === "completed" ? "Hoàn thành" : "Bản thảo"}</td></tr>
-    <tr><td class="k">Người lập báo cáo</td><td>${report.createdBy} (${report.createdAt})</td></tr>
-  </table></body></html>`;
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const w = window.open(url, "_blank");
-  if (!w) {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Bao-cao-${report.code}.html`;
-    a.click();
-  }
-}
-
 export default function ReportsRoute() {
   useDocumentTitle("Báo cáo Chẩn đoán - FISH Diagnostic");
-  const user = getSessionUser();
-  const [reports, setReports] = useState<DiagnosticReport[]>(loadReports);
+  const queryClient = useQueryClient();
+  const isDoctor = getSessionUser()?.role === "CG";
   const [q, setQ] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  const [editing, setEditing] = useState<DiagnosticReport | null>(null);
-  const [editConclusion, setEditConclusion] = useState("");
-  const [editStatus, setEditStatus] = useState<"completed" | "draft">("completed");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedCaseId, setSelectedCaseId] = useState<string>("");
+  const [conclusion, setConclusion] = useState("HER2 Dương tính (Amplified)");
+  const [createError, setCreateError] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
-  const completedCount = reports.filter((r) => r.status === "completed").length + 41;
-  const draftCount = reports.filter((r) => r.status === "draft").length + 10;
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
-  const filtered = reports
+  async function handlePreviewPdf() {
+    const targetId = Number(selectedCaseId || cases[0]?.id);
+    if (!targetId) return;
+    setCreateError("");
+    setPreviewLoading(true);
+    try {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      const url = await reportsApi.fetchPreviewPdfUrl(targetId, conclusion.trim());
+      setPreviewUrl(url);
+    } catch (err) {
+      setCreateError(errorMessage(err));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  const casesQuery = useQuery({
+    queryKey: ["cases"],
+    queryFn: () => casesApi.listCases(),
+  });
+
+  const cases: CaseItem[] = casesQuery.data ?? [];
+
+  const reportsQuery = useQuery({
+    queryKey: ["all-reports", cases.map((c) => c.id)],
+    enabled: cases.length > 0,
+    queryFn: async (): Promise<EnrichedReport[]> => {
+      const chunks = await Promise.all(
+        cases.map(async (c) => {
+          const list = await reportsApi.listByCase(c.id);
+          return list.map((r) => ({
+            ...r,
+            caseCode: c.case_code || c.name,
+            patientDesc: c.description || "Chưa có mô tả",
+            testType: c.test_type || "FISH",
+          }));
+        }),
+      );
+      return chunks.flat().sort((a, b) => b.id - a.id);
+    },
+  });
+
+  const createMutation = useMutation({
+    mutationFn: () => {
+      const targetId = Number(selectedCaseId || cases[0]?.id);
+      return reportsApi.createReport(targetId, conclusion.trim());
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["all-reports"] });
+      setCreateOpen(false);
+      setCreateError("");
+    },
+    onError: (err) => setCreateError(errorMessage(err)),
+  });
+
+  const allReports: EnrichedReport[] = reportsQuery.data ?? [];
+  const completedCount = allReports.filter((r) => !r.is_draft).length;
+  const draftCount = allReports.filter((r) => r.is_draft).length;
+
+  const filtered = allReports
     .filter((r) => (typeFilter === "all" ? true : r.testType === typeFilter))
-    .filter((r) => (statusFilter === "all" ? true : r.status === statusFilter))
+    .filter((r) =>
+      statusFilter === "all" ? true : statusFilter === "draft" ? r.is_draft : !r.is_draft,
+    )
     .filter((r) => {
       if (!q.trim()) return true;
       const needle = q.trim().toLowerCase();
-      return (
-        r.code.toLowerCase().includes(needle) ||
-        r.patientName.toLowerCase().includes(needle) ||
-        r.createdBy.toLowerCase().includes(needle)
+      if (!isDoctor) return <Navigate to="/cases" replace />;
+
+  return (
+        r.caseCode.toLowerCase().includes(needle) ||
+        r.patientDesc.toLowerCase().includes(needle)
       );
     });
 
-  function handleCreateNew() {
-    const firstCase = loadCases()[0];
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const created: DiagnosticReport = {
-      id: `r-${Date.now()}`,
-      caseId: firstCase?.id ?? "1",
-      code: firstCase?.code ?? `FISH-26${pad(now.getMonth() + 1)}${pad(now.getDate())}-099`,
-      patientName: firstCase?.patientName ?? "Nguyễn Văn A",
-      testType: firstCase?.testType ?? "HER2",
-      conclusion: firstCase?.conclusion ?? "HER2 Dương tính (Amplified)",
-      status: "draft",
-      createdBy: user?.name || "BS. Minh Anh",
-      createdAt: `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`,
-    };
-    const next = [created, ...reports];
-    setReports(next);
-    saveReports(next);
-  }
-
-  function openEdit(r: DiagnosticReport) {
-    setEditing(r);
-    setEditConclusion(r.conclusion);
-    setEditStatus(r.status);
-  }
-
-  function saveEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editing) return;
-    const next = reports.map((r) =>
-      r.id === editing.id ? { ...r, conclusion: editConclusion.trim() || r.conclusion, status: editStatus } : r,
-    );
-    setReports(next);
-    saveReports(next);
-    setEditing(null);
-  }
+  if (!isDoctor) return <Navigate to="/cases" replace />;
 
   return (
     <div className="mx-auto max-w-[1094px]">
-      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold tracking-[0.2em] text-slate-400">
@@ -126,14 +134,21 @@ export default function ReportsRoute() {
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCreateNew}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(103,232,249,0.28)] hover:bg-cyan-300"
-        >
-          <IconPlus size={15} />
-          Tạo báo cáo tổng hợp mới
-        </button>
+        {isDoctor && (
+          <button
+            type="button"
+            disabled={cases.length === 0}
+            onClick={() => {
+              setCreateError("");
+              setSelectedCaseId(String(cases[0]?.id ?? ""));
+              setCreateOpen(true);
+            }}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(103,232,249,0.28)] hover:bg-cyan-300 disabled:opacity-50"
+          >
+            <IconPlus size={15} />
+            Tạo báo cáo tổng hợp mới
+          </button>
+        )}
       </div>
 
       {/* Summary Stats */}
@@ -141,10 +156,10 @@ export default function ReportsRoute() {
       <div className="mt-3 grid gap-4 md:grid-cols-3">
         <div className={`${card} flex items-end justify-between p-5`}>
           <div>
-            <div className="text-xs text-slate-400">Báo cáo đã xuất (Tháng này)</div>
+            <div className="text-xs text-slate-400">Báo cáo chính thức</div>
             <div className="mt-3 text-3xl font-bold text-white">{completedCount}</div>
           </div>
-          <span className="text-xs font-semibold text-cyan-400">↑ 5%</span>
+          <span className="text-xs font-semibold text-cyan-400">PDF</span>
         </div>
 
         <div className={`${card} flex items-end justify-between p-5`}>
@@ -152,15 +167,15 @@ export default function ReportsRoute() {
             <div className="text-xs text-slate-400">Bản thảo (Drafts)</div>
             <div className="mt-3 text-3xl font-bold text-white">{draftCount}</div>
           </div>
-          <span className="text-xs font-semibold text-amber-400">Cần hoàn thiện</span>
+          <span className="text-xs font-semibold text-amber-400">Ca chưa khóa</span>
         </div>
 
         <div className={`${card} flex items-end justify-between p-5`}>
           <div>
-            <div className="text-xs text-slate-400">Mẫu báo cáo (Templates)</div>
-            <div className="mt-3 text-3xl font-bold text-white">04</div>
+            <div className="text-xs text-slate-400">Tổng số báo cáo</div>
+            <div className="mt-3 text-3xl font-bold text-white">{allReports.length}</div>
           </div>
-          <span className="text-xs font-medium text-cyan-400">Chuẩn bệnh viện</span>
+          <span className="text-xs font-medium text-cyan-400">Đồng bộ máy chủ</span>
         </div>
       </div>
 
@@ -174,7 +189,7 @@ export default function ReportsRoute() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Tìm kiếm báo cáo theo mã ca, tên bệnh nhân hoặc bác sĩ..."
+            placeholder="Tìm kiếm báo cáo theo mã ca hoặc mô tả..."
             className="h-10 w-full rounded-xl border border-white/10 bg-[#0c1526] pr-3 pl-9 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
           />
         </div>
@@ -182,10 +197,10 @@ export default function ReportsRoute() {
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
-          aria-label="Loại đột biến"
+          aria-label="Loại xét nghiệm"
           className={selectCls}
         >
-          <option value="all">Loại đột biến</option>
+          <option value="all">Loại xét nghiệm</option>
           <option value="HER2">HER2</option>
           <option value="ALK">ALK</option>
           <option value="ROS1">ROS1</option>
@@ -199,21 +214,27 @@ export default function ReportsRoute() {
           className={selectCls}
         >
           <option value="all">Tất cả trạng thái</option>
-          <option value="completed">Hoàn thành</option>
+          <option value="completed">Chính thức</option>
           <option value="draft">Bản thảo</option>
         </select>
       </div>
 
-      {/* Report Cards Grid */}
-      {filtered.length === 0 ? (
+      {/* Report Cards */}
+      {casesQuery.isPending || reportsQuery.isPending ? (
         <div className={`${card} mt-6 p-12 text-center text-xs text-slate-500`}>
-          Không tìm thấy báo cáo phù hợp.
+          Đang tải danh sách báo cáo...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className={`${card} mt-6 p-12 text-center text-xs text-slate-500`}>
+          Chưa có báo cáo nào. Hãy bấm &quot;Tạo báo cáo tổng hợp mới&quot; để xuất PDF từ Backend.
         </div>
       ) : (
         <div className="mt-6 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((r) => {
-            const done = r.status === "completed";
-            return (
+            const done = !r.is_draft;
+            if (!isDoctor) return <Navigate to="/cases" replace />;
+
+  return (
               <div
                 key={r.id}
                 className={`${card} flex flex-col justify-between p-5 transition-colors hover:border-cyan-500/30`}
@@ -230,39 +251,27 @@ export default function ReportsRoute() {
                       {done ? "Hoàn thành" : "Bản thảo"}
                     </span>
                     <span className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                      PDF
+                      {r.format.toUpperCase()}
                     </span>
                   </div>
 
-                  <h3 className="mt-4 text-sm font-bold text-white">Báo cáo {r.code}</h3>
-                  <div className="mt-1 text-xs text-slate-400">
-                    Bệnh nhân: <span className="font-medium text-slate-200">{r.patientName}</span>
-                  </div>
+                  <h3 className="mt-4 text-sm font-bold text-white">Báo cáo {r.caseCode}</h3>
+                  <div className="mt-1 text-xs text-slate-400">{r.patientDesc}</div>
                   <div className="mt-2.5 text-xs font-medium text-cyan-400">
-                    Kết luận: {r.conclusion}
+                    Loại xét nghiệm: {r.testType}
                   </div>
                 </div>
 
                 <div className="mt-5 border-t border-white/8 pt-3.5">
-                  <div className="text-[11px] text-slate-500">
-                    Tạo bởi: {r.createdBy} · {r.createdAt}
-                  </div>
+                  <div className="text-[11px] text-slate-500">Ngày tạo: {formatDate(r.created_at)}</div>
                   <div className="mt-3 flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => downloadPrintableReport(r)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 text-[11px] font-semibold text-slate-300 hover:border-white/25 hover:text-white"
+                      onClick={() => void reportsApi.downloadReport(r.id, `${r.caseCode}_report.pdf`)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20"
                     >
                       <IconDownload size={13} />
                       Tải PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(r)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20"
-                    >
-                      <IconPencil size={13} />
-                      Sửa
                     </button>
                   </div>
                 </div>
@@ -272,54 +281,98 @@ export default function ReportsRoute() {
         </div>
       )}
 
-      {/* Edit Report Dialog */}
-      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
+      {/* Create Report Dialog with Live PDF Preview */}
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!open && previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+            setPreviewUrl(null);
+          }
+          setCreateOpen(open);
+        }}
+      >
         <DialogContent
           overlayClassName="bg-[#020617]/80 backdrop-blur-[8px]"
-          className="max-w-[460px] rounded-2xl border border-white/10 bg-[#0d1524] text-slate-100"
+          className={`${previewUrl ? "max-w-[780px]" : "max-w-[480px]"} rounded-2xl border border-white/10 bg-[#0d1524] text-slate-100`}
         >
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-white">
-              Cập nhật Báo cáo {editing?.code}
+              Tạo báo cáo PDF mới
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-400">
-              Bệnh nhân: {editing?.patientName}
+              Xem trước bản PDF tổng hợp từ Backend trước khi lưu chính thức.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={saveEdit} className="mt-3 space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createMutation.mutate();
+            }}
+            className="mt-3 space-y-4"
+          >
+            <label className="block text-xs font-semibold text-slate-300">
+              Chọn hồ sơ xét nghiệm
+              <select
+                value={selectedCaseId}
+                onChange={(e) => {
+                  setSelectedCaseId(e.target.value);
+                  if (previewUrl) {
+                    URL.revokeObjectURL(previewUrl);
+                    setPreviewUrl(null);
+                  }
+                }}
+                className="mt-1.5 h-10 w-full rounded-lg border border-white/10 bg-[#08101d] px-3 text-sm text-white outline-none focus:border-cyan-500"
+              >
+                {cases.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.case_code || c.name} — {c.description || c.test_type}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="block text-xs font-semibold text-slate-300">
               Kết luận chẩn đoán
               <input
                 required
-                value={editConclusion}
-                onChange={(e) => setEditConclusion(e.target.value)}
+                value={conclusion}
+                onChange={(e) => setConclusion(e.target.value)}
                 className="mt-1.5 h-10 w-full rounded-lg border border-white/10 bg-[#08101d] px-3 text-sm text-white outline-none focus:border-cyan-500"
               />
             </label>
-            <label className="block text-xs font-semibold text-slate-300">
-              Trạng thái báo cáo
-              <select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value as "completed" | "draft")}
-                className="mt-1.5 h-10 w-full rounded-lg border border-white/10 bg-[#08101d] px-3 text-sm text-white outline-none focus:border-cyan-500"
-              >
-                <option value="completed">Hoàn thành</option>
-                <option value="draft">Bản thảo</option>
-              </select>
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
+            {previewUrl && (
+              <div className="overflow-hidden rounded-xl border border-white/10 bg-black">
+                <iframe
+                  title="Xem trước báo cáo PDF"
+                  src={previewUrl}
+                  className="h-[360px] w-full"
+                />
+              </div>
+            )}
+            {createError && <p className="text-xs text-rose-400">{createError}</p>}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={() => setCreateOpen(false)}
                 className="h-9 rounded-lg border border-white/10 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
               >
                 Hủy
               </button>
               <button
-                type="submit"
-                className="h-9 rounded-lg bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 hover:bg-cyan-300"
+                type="button"
+                disabled={previewLoading || cases.length === 0}
+                onClick={() => void handlePreviewPdf()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-4 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-60"
               >
-                Lưu thay đổi
+                <IconEye size={14} />
+                {previewLoading ? "Đang tải xem trước..." : "Xem trước PDF"}
+              </button>
+              <button
+                type="submit"
+                disabled={createMutation.isPending}
+                className="h-9 rounded-lg bg-[#67e8f9] px-4 text-xs font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
+              >
+                {createMutation.isPending ? "Đang tạo PDF..." : "Tạo & Lưu PDF"}
               </button>
             </div>
           </form>

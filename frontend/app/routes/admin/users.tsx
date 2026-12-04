@@ -1,5 +1,6 @@
 import {
   IconChevronRight,
+  IconEdit,
   IconLock,
   IconLockOpen,
   IconPlus,
@@ -129,6 +130,15 @@ export default function UsersRoute() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saveError, setSaveError] = useState("");
+  const [editUser, setEditUser] = useState<ApiUser | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    email: "",
+    role: "KTV" as RoleCode,
+    phone: "",
+    is_active: true,
+  });
+  const [editError, setEditError] = useState("");
   const [actionError, setActionError] = useState("");
 
   // STT 5: danh sách có tìm kiếm + phân trang phía server
@@ -174,6 +184,18 @@ export default function UsersRoute() {
     onError: (error) => setSaveError(createUserErrorMessage(error)),
   });
 
+  // STT 8: cập nhật tài khoản
+  const updateUser = useMutation({
+    mutationFn: ({ id, body }: { id: number; body: typeof editForm }) =>
+      adminApi.updateUser(id, body),
+    onSuccess: () => {
+      refresh();
+      setEditUser(null);
+      setEditError("");
+    },
+    onError: (error) => setEditError(createUserErrorMessage(error)),
+  });
+
   // STT 9: khóa / mở khóa
   const toggleStatus = useMutation({
     mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) =>
@@ -192,6 +214,34 @@ export default function UsersRoute() {
       password: form.password,
       role: form.role,
       phone: form.phone.trim(),
+    });
+  }
+
+  function openEdit(user: ApiUser) {
+    setEditError("");
+    setEditUser(user);
+    setEditForm({
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      phone: user.phone ?? "",
+      is_active: user.is_active,
+    });
+  }
+
+  function handleUpdate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editUser) return;
+    setEditError("");
+    updateUser.mutate({
+      id: editUser.id,
+      body: {
+        name: editForm.name.trim(),
+        email: editForm.email.trim(),
+        role: editForm.role,
+        phone: editForm.phone.trim(),
+        is_active: editForm.is_active,
+      },
     });
   }
 
@@ -368,16 +418,27 @@ export default function UsersRoute() {
                   </td>
                   <td className="px-3 text-xs text-slate-400">{formatLastLogin(u.last_login)}</td>
                   <td className="px-5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleToggle(u)}
-                      disabled={toggleStatus.isPending}
-                      title={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
-                      aria-label={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
-                      className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white disabled:opacity-40"
-                    >
-                      {u.is_active ? <IconLock size={16} /> : <IconLockOpen size={16} />}
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(u)}
+                        title="Chỉnh sửa tài khoản"
+                        aria-label="Chỉnh sửa tài khoản"
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-cyan-300"
+                      >
+                        <IconEdit size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle(u)}
+                        disabled={toggleStatus.isPending}
+                        title={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
+                        aria-label={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white disabled:opacity-40"
+                      >
+                        {u.is_active ? <IconLock size={16} /> : <IconLockOpen size={16} />}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -500,6 +561,99 @@ export default function UsersRoute() {
                 className="h-11 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(37,99,235,0.35)] hover:bg-blue-500 disabled:opacity-60"
               >
                 {createUser.isPending ? "Đang tạo..." : "Tạo tài khoản"}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(editUser)} onOpenChange={(open) => !open && setEditUser(null)}>
+        <DialogContent
+          aria-describedby={undefined}
+          overlayClassName="bg-[#020617]/75 backdrop-blur-[8px]"
+          className="max-w-[680px] gap-0 rounded-[14px] border-[#334155] bg-[#131C2D] p-0 text-slate-100 shadow-[0_25px_70px_rgba(0,0,0,0.5)]"
+        >
+          <DialogHeader className="space-y-2 border-b border-slate-600/30 px-6 pt-7 pb-5 text-left sm:px-8">
+            <DialogTitle className="text-2xl leading-[1.2] font-bold text-slate-50">
+              Chỉnh sửa tài khoản
+            </DialogTitle>
+            <DialogDescription className="text-sm text-slate-400">
+              Cập nhật họ tên, email, số điện thoại và phân quyền của nhân sự.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="px-6 pt-6 pb-8 sm:px-8" onSubmit={handleUpdate}>
+            <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2">
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                <span>
+                  Họ và tên <span className="text-blue-400">*</span>
+                </span>
+                <input
+                  required
+                  maxLength={120}
+                  value={editForm.name}
+                  onChange={(e) => setEditForm((c) => ({ ...c, name: e.target.value }))}
+                  className={dialogField}
+                />
+              </label>
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                <span>
+                  Email công việc <span className="text-blue-400">*</span>
+                </span>
+                <input
+                  required
+                  type="email"
+                  maxLength={254}
+                  value={editForm.email}
+                  onChange={(e) => setEditForm((c) => ({ ...c, email: e.target.value }))}
+                  className={dialogField}
+                />
+              </label>
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                <span>
+                  Phân quyền (Role) <span className="text-blue-400">*</span>
+                </span>
+                <select
+                  required
+                  value={editForm.role}
+                  onChange={(e) => setEditForm((c) => ({ ...c, role: e.target.value as RoleCode }))}
+                  className={dialogField}
+                >
+                  <option value="CG">{ROLE_LABEL.CG}</option>
+                  <option value="KTV">{ROLE_LABEL.KTV}</option>
+                  <option value="AD">{ROLE_LABEL.AD}</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                Số điện thoại
+                <input
+                  type="tel"
+                  maxLength={20}
+                  value={editForm.phone}
+                  onChange={(e) => setEditForm((c) => ({ ...c, phone: e.target.value }))}
+                  placeholder="+84 9xx xxx xxx"
+                  className={dialogField}
+                />
+              </label>
+            </div>
+            {editError && (
+              <p role="alert" className="mt-4 text-sm text-rose-400">
+                {editError}
+              </p>
+            )}
+            <div className="mt-7 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setEditUser(null)}
+                className="h-11 rounded-lg border border-[#334155] bg-[#0f1829] px-5 text-sm font-semibold text-slate-200 hover:bg-white/5"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={updateUser.isPending}
+                className="h-11 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(37,99,235,0.35)] hover:bg-blue-500 disabled:opacity-60"
+              >
+                {updateUser.isPending ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </div>
           </form>

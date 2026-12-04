@@ -65,7 +65,7 @@ class ClassifyView(APIView):
 class ReportPreviewView(APIView):
     """GET /cases/{id}/reports/preview (FR-22)"""
 
-    permission_classes = [IsTechnicianOrDoctor]
+    permission_classes = [IsDoctor]
 
     def get(self, request, pk):
         case = get_object_or_404(Case.objects.select_related("verified_by"), pk=pk)
@@ -81,6 +81,7 @@ class CaseReportsView(MethodPermissionsMixin, APIView):
     """GET: danh sách báo cáo. POST: tạo báo cáo PDF (FR-22)"""
 
     permission_classes = [IsTechnicianOrDoctor]
+    permissions_by_method = {"GET": [IsTechnicianOrDoctor], "POST": [IsDoctor]}
 
     def get(self, request, pk):
         case = get_object_or_404(Case, pk=pk)
@@ -111,7 +112,7 @@ class CaseReportsView(MethodPermissionsMixin, APIView):
 class ReportDownloadView(APIView):
     """GET /reports/{id}/download (FR-22)"""
 
-    permission_classes = [IsTechnicianOrDoctor]
+    permission_classes = [IsDoctor]
 
     def get(self, request, pk):
         report = get_object_or_404(Report, pk=pk)
