@@ -34,6 +34,7 @@ def role_required(*roles):
 
 
 IsDoctor = role_required(DOCTOR)
+IsTechnician = role_required(TECHNICIAN)
 IsTechnicianOrDoctor = role_required(TECHNICIAN, DOCTOR)
 
 

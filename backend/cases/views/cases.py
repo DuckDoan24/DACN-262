@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 from ..audit import log
 from ..exceptions import CaseLocked
 from ..models import Case, Cell, FishImage, Spot
-from ..permissions import IsDoctor, IsTechnicianOrDoctor, MethodPermissionsMixin
+from ..permissions import IsTechnician, IsTechnicianOrDoctor, MethodPermissionsMixin
 from ..serializers import (
     CaseMetadataSerializer,
     CaseSerializer,
@@ -56,7 +56,7 @@ def _remove_image_files(image_id, image_path):
 
 class CaseListCreateView(MethodPermissionsMixin, APIView):
     permission_classes = [IsTechnicianOrDoctor]
-    permissions_by_method = {"POST": [IsDoctor]}
+    permissions_by_method = {"POST": [IsTechnician]}
 
     def get(self, request):
         cases = Case.objects.all().order_by("-created_at", "-id")
@@ -111,7 +111,7 @@ class CaseListCreateView(MethodPermissionsMixin, APIView):
 
 class CaseDetailView(MethodPermissionsMixin, APIView):
     permission_classes = [IsTechnicianOrDoctor]
-    permissions_by_method = {"PATCH": [IsDoctor], "DELETE": [IsDoctor]}
+    permissions_by_method = {"PATCH": [IsTechnician], "DELETE": [IsTechnician]}
 
     def get(self, request, pk):
         return Response(CaseSerializer(get_object_or_404(Case, pk=pk)).data)
@@ -142,7 +142,7 @@ class CaseDetailView(MethodPermissionsMixin, APIView):
 
 
 class CaseStatusView(APIView):
-    permission_classes = [IsDoctor]
+    permission_classes = [IsTechnician]
 
     def patch(self, request, pk):
         case = get_object_or_404(Case, pk=pk)
@@ -165,7 +165,7 @@ class CaseStatusView(APIView):
 
 class CaseImagesView(MethodPermissionsMixin, APIView):
     permission_classes = [IsTechnicianOrDoctor]
-    permissions_by_method = {"POST": [IsDoctor]}
+    permissions_by_method = {"POST": [IsTechnician]}
 
     def get(self, request, pk):
         case = get_object_or_404(Case, pk=pk)
@@ -207,7 +207,7 @@ class CaseImagesView(MethodPermissionsMixin, APIView):
 
 class CaseImageDetailView(MethodPermissionsMixin, APIView):
     permission_classes = [IsTechnicianOrDoctor]
-    permissions_by_method = {"DELETE": [IsDoctor]}
+    permissions_by_method = {"DELETE": [IsTechnician]}
 
     def get(self, request, pk, img_id):
         return Response(FishImageSerializer(_case_image(pk, img_id)).data)
@@ -225,7 +225,7 @@ class CaseImageDetailView(MethodPermissionsMixin, APIView):
 
 
 class ImageAnalyzeView(APIView):
-    permission_classes = [IsDoctor]
+    permission_classes = [IsTechnicianOrDoctor]
 
     def post(self, request, pk, img_id):
         case = get_object_or_404(Case, pk=pk)

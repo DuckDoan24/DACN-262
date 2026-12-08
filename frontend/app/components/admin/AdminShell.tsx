@@ -1,5 +1,7 @@
 import {
   IconActivity,
+  IconArrowLeft,
+  IconKey,
   IconLayoutDashboard,
   IconListDetails,
   IconLogout,
@@ -7,8 +9,10 @@ import {
   IconUsers,
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Navigate, NavLink, Outlet, useNavigate } from "react-router";
+import { useState } from "react";
+import { Link, Navigate, NavLink, Outlet, useNavigate } from "react-router";
 
+import ChangePasswordModal from "@/components/ChangePasswordModal";
 import { authApi, getAccessToken, getSessionUser } from "@/lib/api";
 import { initials } from "@/lib/format";
 
@@ -22,11 +26,13 @@ const NAV = [
 export default function AdminShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [pwdOpen, setPwdOpen] = useState(false);
 
-  // Chưa đăng nhập thì chuyển về trang đăng nhập.
+  // Chưa đăng nhập thì chuyển về trang đăng nhập; không phải Admin thì về giao diện người dùng.
   if (!getAccessToken()) return <Navigate to="/login" replace />;
 
   const user = getSessionUser();
+  if (user?.role !== "AD") return <Navigate to="/dashboard" replace />;
   const displayName = user?.name || user?.email || "Quản trị viên";
 
   async function handleLogout() {
@@ -39,21 +45,33 @@ export default function AdminShell() {
     <div className="flex min-h-screen flex-col bg-[#020617] text-slate-100 md:flex-row">
       <aside className="flex shrink-0 flex-col border-b border-white/5 bg-[#050b1a] md:sticky md:top-0 md:h-screen md:w-[250px] md:border-r md:border-b-0">
         <div className="flex items-center gap-3 px-5 py-5 md:px-5">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-blue-600 shadow-[0_0_20px_rgba(37,99,235,0.45)]">
-            <IconActivity size={20} />
+          <Link to="/" title="Về Landing Page" className="flex items-center gap-3">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-blue-600 shadow-[0_0_20px_rgba(37,99,235,0.45)]">
+              <IconActivity size={20} />
+            </div>
+            <div>
+              <div className="text-sm font-bold leading-tight">FISH</div>
+              <div className="text-[10px] tracking-[0.2em] text-slate-500">ADMIN CONSOLE</div>
+            </div>
+          </Link>
+          <div className="ml-auto flex items-center gap-1.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Đăng xuất"
+              className="flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white"
+            >
+              <IconLogout size={16} />
+            </button>
           </div>
-          <div>
-            <div className="text-sm font-bold leading-tight">FISH</div>
-            <div className="text-[10px] tracking-[0.2em] text-slate-500">ADMIN CONSOLE</div>
-          </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            aria-label="Đăng xuất"
-            className="ml-auto flex size-9 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white md:hidden"
-          >
-            <IconLogout size={16} />
-          </button>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-3 md:mt-4 md:flex-col md:gap-2 md:px-5 md:pb-0">
           {NAV.map(({ to, label, icon: Icon }) => (
@@ -72,6 +90,13 @@ export default function AdminShell() {
               {label}
             </NavLink>
           ))}
+          <Link
+            to="/"
+            className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
+          >
+            <IconArrowLeft size={15} />
+            Về Landing Page
+          </Link>
         </nav>
         <div className="mt-auto hidden border-t border-white/5 p-5 md:block">
           <div className="flex items-center gap-3">
@@ -84,6 +109,15 @@ export default function AdminShell() {
                 {user?.role_display ?? "System Administrator"}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setPwdOpen(true)}
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white"
+            >
+              <IconKey size={16} />
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -99,6 +133,7 @@ export default function AdminShell() {
       <main className="min-w-0 flex-1 px-4 py-8 md:px-12">
         <Outlet />
       </main>
+      <ChangePasswordModal open={pwdOpen} onOpenChange={setPwdOpen} />
     </div>
   );
 }

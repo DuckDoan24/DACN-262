@@ -5,11 +5,7 @@ import { useState } from "react";
 import { Pagination } from "@/components/admin/AdminShell";
 import { adminApi, errorMessage } from "@/lib/api";
 import { formatDate, initials, splitDateTime } from "@/lib/format";
-import { useDebouncedValue } from "@/lib/hooks";
-
-export function meta() {
-  return [{ title: "Nhật ký hoạt động - FISH Admin" }];
-}
+import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
 
 const PER_PAGE = 10;
 
@@ -34,6 +30,7 @@ const field =
   "h-10 rounded-lg border border-white/10 bg-transparent px-3 text-sm outline-none focus:border-blue-500/60";
 
 export default function LogsRoute() {
+  useDocumentTitle("Nhật ký hoạt động - FISH Admin");
   const [q, setQ] = useState("");
   const [range, setRange] = useState<Range>("all");
   const [page, setPage] = useState(1);
@@ -58,6 +55,22 @@ export default function LogsRoute() {
   const from = total === 0 ? 0 : (page - 1) * PER_PAGE + 1;
   const to = (page - 1) * PER_PAGE + rows.length;
 
+  function handleExportCsv() {
+    if (!rows.length) return;
+    const esc = (v: string) => `"${v.replaceAll('"', '""')}"`;
+    const header = ["ID", "Thoi gian", "Nguoi dung", "Hanh dong"].join(",");
+    const body = rows.map((r) => [r.id, r.created_at, r.user_name, r.action].map((v) => esc(String(v))).join(","));
+    const blob = new Blob(["\uFEFF" + [header, ...body].join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `audit_logs_page_${page}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="mx-auto max-w-[1086px]">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -71,10 +84,23 @@ export default function LogsRoute() {
           </p>
         </div>
         <div className="flex gap-3">
-          <button className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2.5 text-xs font-semibold">
-            <IconFilter size={12} /> Bộ lọc
+          <button
+            type="button"
+            onClick={() => {
+              setQ("");
+              setRange("all");
+              setPage(1);
+            }}
+            className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2.5 text-xs font-semibold hover:bg-white/5"
+          >
+            <IconFilter size={12} /> Xóa bộ lọc
           </button>
-          <button className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold shadow-[0_0_20px_rgba(37,99,235,0.4)] hover:bg-blue-500">
+          <button
+            type="button"
+            disabled={!rows.length}
+            onClick={handleExportCsv}
+            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold shadow-[0_0_20px_rgba(37,99,235,0.4)] hover:bg-blue-500 disabled:opacity-50"
+          >
             <IconDownload size={12} /> Xuất file CSV
           </button>
         </div>

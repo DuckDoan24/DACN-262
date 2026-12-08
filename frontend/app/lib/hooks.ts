@@ -8,3 +8,9 @@ export function useDebouncedValue<T>(value: T, delay = 300): T {
   }, [value, delay]);
   return debounced;
 }
+
+export function useDocumentTitle(title: string) {
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+}

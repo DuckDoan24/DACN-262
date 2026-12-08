@@ -1,7 +1,8 @@
+from django.contrib.auth.models import update_last_login
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework.exceptions import AuthenticationFailed
-from .models import User, UserRole
+from .models import User
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -37,6 +38,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
         refresh = self.get_token(user)
         access_token = str(refresh.access_token)
+        update_last_login(None, user)
 
         return {
             'token': access_token,
@@ -66,7 +68,7 @@ class UserSerializer(serializers.ModelSerializer):
             'id', 'username', 'email', 'name', 'first_name', 'last_name',
             'role', 'role_display', 'phone', 'is_active', 'date_joined', 'last_login'
         ]
-        read_only_fields = ['id', 'date_joined', 'last_login']
+        read_only_fields = ['id', 'username', 'role', 'is_active', 'date_joined', 'last_login']
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
