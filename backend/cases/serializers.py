@@ -107,10 +107,11 @@ class CaseUpdateSerializer(serializers.ModelSerializer):
 
 class FishImageSerializer(serializers.ModelSerializer):
     case_id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(source="display_name", read_only=True)  # tên tệp gốc đã tải lên
 
     class Meta:
         model = FishImage
-        fields = ["id", "case_id", "width", "height", "status", "is_modified", "uploaded_at", "created_at"]
+        fields = ["id", "case_id", "name", "width", "height", "status", "is_modified", "uploaded_at", "created_at"]
 
 
 class FishImageUploadSerializer(serializers.Serializer):
@@ -164,7 +165,7 @@ class CellSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Cell
-        fields = ["id", "image_id", "position", "is_manual", "is_excluded", "classification", "spot_count"]
+        fields = ["id", "image_id", "index", "position", "is_manual", "is_excluded", "classification", "spot_count"]
 
     def get_spot_count(self, obj):
         count = getattr(obj, "spot_count", None)  
@@ -239,12 +240,6 @@ class ClassificationRuleSerializer(serializers.ModelSerializer):
         fields = ["channel", "normal_spot_count", "abnormal_min_spot_count"]
 
     def validate(self, attrs):
-        normal = attrs.get("normal_spot_count", getattr(self.instance, "normal_spot_count", 2))
-        abnormal = attrs.get("abnormal_min_spot_count", getattr(self.instance, "abnormal_min_spot_count", 3))
-        if abnormal <= normal:
-            raise serializers.ValidationError(
-                {"abnormal_min_spot_count": ["Ngưỡng đột biến phải lớn hơn số đốm của tế bào bình thường."]}
-            )
         return attrs
 
 

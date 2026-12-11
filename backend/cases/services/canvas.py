@@ -1,4 +1,4 @@
-from django.db.models import Count
+from django.db.models import Count, Max
 from rest_framework.exceptions import ValidationError
 
 from ..exceptions import CaseLocked
@@ -51,6 +51,11 @@ def plain(obj):
     return _plain(obj)
 
 
+def next_cell_index(image) -> int:
+    """Số thứ tự nhân kế tiếp TRONG ảnh (ảnh chưa có nhân -> 1)."""
+    return (Cell.objects.filter(image=image).aggregate(m=Max("index"))["m"] or 0) + 1
+
+
 def reassign_spots(image: FishImage):
     index = CellIndex(Cell.objects.filter(image=image))
     changed = []
@@ -90,6 +95,7 @@ def sync_annotations(image: FishImage, data: dict):
         except ValidationError:
             raise ValidationError({"spots": [f"Đốm thứ {n + 1} nằm ngoài kích thước ảnh."]})
 
+    next_idx = next_cell_index(image)
     keep_cells, to_update = set(), []
     for item in cells_in:
         position = plain(item["position"])
@@ -99,7 +105,10 @@ def sync_annotations(image: FishImage, data: dict):
             to_update.append(cell)
             keep_cells.add(cell.id)
         else:
-            Cell.objects.create(image=image, position=position, is_excluded=item["is_excluded"], is_manual=True)
+            Cell.objects.create(
+                image=image, index=next_idx, position=position, is_excluded=item["is_excluded"], is_manual=True
+            )
+            next_idx += 1
     Cell.objects.bulk_update(to_update, ["position", "is_excluded"])
     Cell.objects.filter(id__in=set(existing_cells) - keep_cells).delete()
 

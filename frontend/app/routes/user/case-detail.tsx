@@ -76,8 +76,8 @@ export default function CaseDetailRoute() {
   const [exportErr, setExportErr] = useState("");
   const [ruleForm, setRuleForm] = useState<ClassificationRule>({
     channel: "red",
-    normal_spot_count: 2,
-    abnormal_min_spot_count: 3,
+    normal_spot_count: 0,
+    abnormal_min_spot_count: 0,
   });
   const [ruleMsg, setRuleMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -164,10 +164,10 @@ export default function CaseDetailRoute() {
     onError: (err) => setActionErr(errorMessage(err)),
   });
 
-  function handleDeleteImage(imgId: number) {
-    if (!window.confirm(`Xóa ảnh #${imgId} khỏi hồ sơ? Kết quả phân tích của ảnh này cũng sẽ bị xóa.`)) return;
+  function handleDeleteImage(img: { id: number; name: string }) {
+    if (!window.confirm(`Xóa ảnh "${img.name}" khỏi hồ sơ? Kết quả phân tích của ảnh này cũng sẽ bị xóa.`)) return;
     setActionErr("");
-    deleteImageMutation.mutate(imgId);
+    deleteImageMutation.mutate(img.id);
   }
 
   if (caseQuery.isPending) {
@@ -345,7 +345,7 @@ export default function CaseDetailRoute() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-white">
-                        Ảnh #{img.id} ({img.width}×{img.height})
+                        {img.name} ({img.width}×{img.height})
                       </span>
                       <span className="rounded bg-white/5 px-2 py-0.5 text-[10px] text-cyan-300">
                         {IMAGE_STATUS_LABEL[img.status] ?? img.status}
@@ -377,8 +377,8 @@ export default function CaseDetailRoute() {
                         <button
                           type="button"
                           disabled={deleteImageMutation.isPending || item.is_locked}
-                          onClick={() => handleDeleteImage(img.id)}
-                          aria-label={`Xóa ảnh ${img.id}`}
+                          onClick={() => handleDeleteImage(img)}
+                          aria-label={`Xóa ảnh ${img.name}`}
                           className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-rose-400 disabled:opacity-40"
                         >
                           <IconTrash size={14} />
@@ -584,39 +584,20 @@ export default function CaseDetailRoute() {
                 </select>
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-[11px] font-semibold text-slate-300">
-                  Số đốm bình thường
-                  <input
-                    type="number"
-                    min={0}
-                    max={20}
-                    disabled={!isDoctor || item.is_locked}
-                    value={ruleForm.normal_spot_count}
-                    onChange={(e) =>
-                      setRuleForm((r) => ({ ...r, normal_spot_count: Number(e.target.value) }))
-                    }
-                    className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#08101d] px-2.5 text-xs text-white outline-none focus:border-cyan-500 disabled:opacity-60"
-                  />
-                </label>
-                <label className="block text-[11px] font-semibold text-slate-300">
-                  Ngưỡng bất thường (≥)
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    disabled={!isDoctor || item.is_locked}
-                    value={ruleForm.abnormal_min_spot_count}
-                    onChange={(e) =>
-                      setRuleForm((r) => ({
-                        ...r,
-                        abnormal_min_spot_count: Number(e.target.value),
-                      }))
-                    }
-                    className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#08101d] px-2.5 text-xs text-white outline-none focus:border-cyan-500 disabled:opacity-60"
-                  />
-                </label>
-              </div>
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Số đốm bình thường
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  disabled={!isDoctor || item.is_locked}
+                  value={ruleForm.normal_spot_count}
+                  onChange={(e) =>
+                    setRuleForm((r) => ({ ...r, normal_spot_count: Number(e.target.value) }))
+                  }
+                  className="mt-1 h-9 w-full rounded-lg border border-white/10 bg-[#08101d] px-2.5 text-xs text-white outline-none focus:border-cyan-500 disabled:opacity-60"
+                />
+              </label>
 
               {ruleMsg && (
                 <p

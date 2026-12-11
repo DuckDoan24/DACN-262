@@ -24,6 +24,12 @@ class Settings:
     cellpose_gpu: bool = os.environ.get("AI_CELLPOSE_GPU", "1") == "1"
     cellpose_diameter: float = _f("AI_CELLPOSE_DIAMETER", 0)  # 0 = Cellpose tự ước lượng
 
+    # Z-stack: max (chiếu cường độ cực đại, mặc định) | focus (lát nét nhất theo phương sai Laplacian) | mean
+    zstack_mode: str = os.environ.get("AI_ZSTACK_MODE", "max")
+    # TIFF nhiều trang KHÔNG có metadata (trục 'I'): <= số này coi là các KÊNH, lớn hơn coi là Z-stack
+    i_axis_channel_max: int = _i("AI_I_AXIS_CHANNEL_MAX", 4)
+    max_voxels: int = _i("AI_MAX_VOXELS", 400_000_000)
+
     workers: int = _i("AI_WORKERS", 1)  # 1 để không tranh chấp GPU
     sync_timeout: float = _f("AI_SYNC_TIMEOUT", 120)
     job_ttl: float = _f("AI_JOB_TTL", 3600)
@@ -38,7 +44,10 @@ class Settings:
     exclude_border: bool = os.environ.get("AI_EXCLUDE_BORDER", "1") == "1"
 
     # --- Phát hiện đốm ---
-    spot_sigma: float = _f("AI_SPOT_SIGMA", 2.0)  # ~ bán kính đốm / sqrt(2)
+    # Đa tỉ lệ: đốm 40x ~ 3px, 63x ~ 5px, 100x ~ 8px đường kính (sigma ~ bán kính / 1.4). Lấy đáp ứng cực đại qua các tỉ lệ.
+    spot_sigmas: tuple = field(
+        default_factory=lambda: tuple(float(v) for v in os.environ.get("AI_SPOT_SIGMAS", "1.5,2.0,3.0").split(",") if v.strip())
+    )
     spot_k: float = _f("AI_SPOT_K", 6.0)  # ngưỡng = median + k * MAD (đo trong vùng nhân)
     spot_min_response: float = _f("AI_SPOT_MIN_RESPONSE", 0.05)  # sàn tuyệt đối trên thang [0,1]
     spot_min_distance: int = _i("AI_SPOT_MIN_DISTANCE", 3)

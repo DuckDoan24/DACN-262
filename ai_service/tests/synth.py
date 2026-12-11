@@ -3,7 +3,7 @@ import numpy as np
 import cv2
 
 
-def make_fish(size=512, seed=0, spots_per_nucleus=(2, 3), noise=0.015, spot_amp=0.8, uneven_bg=0.0):
+def make_fish(size=512, seed=0, spots_per_nucleus=(2, 3), noise=0.015, spot_amp=0.8, uneven_bg=0.0, spot_sigma=1.6):
     rng = np.random.default_rng(seed)
     h = w = size
     dapi = np.zeros((h, w), np.float32)
@@ -39,7 +39,7 @@ def make_fish(size=512, seed=0, spots_per_nucleus=(2, 3), noise=0.015, spot_amp=
                     continue
                 placed.append((x, y))
             for x, y in placed:
-                arr += spot_amp * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.6 ** 2))
+                arr += spot_amp * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * spot_sigma ** 2))
                 truth[color].append((x, y, i))
     to16 = lambda a: (np.clip(a, 0, 1) * 65535).astype(np.uint16)
     return {"dapi": to16(dapi), "red": to16(red), "green": to16(green)}, nuclei, truth

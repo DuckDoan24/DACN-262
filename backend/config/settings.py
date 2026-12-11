@@ -104,7 +104,11 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGE_ROOT = os.environ.get("STORAGE_ROOT", str(BASE_DIR / "storage"))
 MEDIA_URL = "/media/"  # không public: ảnh bệnh phẩm chỉ truy cập qua API có xác thực
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", str(Path(STORAGE_ROOT) / "uploads")))
-FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 200 * 1024 * 1024))
+FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 200 * 1024 * 1024))  # Z-stack 16-bit dễ > 100 MB
+# Z-stack: dồn về 2D (max | focus | mean). Phải trùng AI_ZSTACK_MODE / AI_I_AXIS_CHANNEL_MAX / AI_MAX_VOXELS của AI service.
+FISH_ZSTACK_MODE = os.environ.get("FISH_ZSTACK_MODE", "max")
+FISH_I_AXIS_CHANNEL_MAX = int(os.environ.get("FISH_I_AXIS_CHANNEL_MAX", "4"))
+FISH_MAX_VOXELS = int(os.environ.get("FISH_MAX_VOXELS", "400000000"))
 FISH_MAX_PIXELS = int(os.environ.get("FISH_MAX_PIXELS", 64_000_000))
 # Thứ tự kênh của TIFF đa kênh (không RGB); phải trùng AI_CHANNEL_ORDER của AI service.
 FISH_CHANNEL_ORDER = os.environ.get("FISH_CHANNEL_ORDER", "dapi,green,red")

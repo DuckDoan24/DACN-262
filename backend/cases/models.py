@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from django.conf import settings
 from django.db import models
 from django.core.validators import FileExtensionValidator
@@ -6,8 +8,10 @@ from django.utils import timezone
 
 class Case(models.Model):
     class Status(models.TextChoices):
+        # Trạng thái ca chỉ phản ánh việc chuyên gia đã xác nhận (khóa) kết quả hay chưa.
+        # Tiến độ phân tích AI nằm ở FishImage.status, không làm đổi trạng thái ca.
         PENDING = "pending", "Chờ xử lý"
-        COMPLETED = "completed", "Đã hoàn thành"
+        COMPLETED = "completed", "Đã hoàn thành"  # = chuyên gia đã xác nhận và khóa kết quả
 
     name = models.CharField(max_length=150, unique=True)  # mã mẫu
     case_code = models.CharField(max_length=150, unique=True)
@@ -66,6 +70,8 @@ class FishImage(models.Model):
         blank=True,
         validators=[FileExtensionValidator(allowed_extensions=["png", "tif", "tiff"])],
     )
+    # Tên tệp gốc người dùng tải lên (chỉ để hiển thị). Tệp lưu trên đĩa dùng tên ngẫu nhiên.
+    name = models.CharField(max_length=255, blank=True, default="")
     image_path = models.CharField(max_length=500, blank=True, default="")
     width = models.IntegerField(default=0)
     height = models.IntegerField(default=0)
@@ -74,6 +80,15 @@ class FishImage(models.Model):
     analysis_result = models.JSONField(default=dict, blank=True)
     uploaded_at = models.DateTimeField(default=timezone.now, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def display_name(self) -> str:
+        """Tên hiển thị: tên tệp gốc; ảnh cũ chưa có tên thì dùng tên tệp đang lưu."""
+        if self.name:
+            return self.name
+        if self.original_file:
+            return Path(self.original_file.name).name
+        return f"image-{self.pk}"
 
     class Meta:
         db_table = "fish_images"  
@@ -87,6 +102,8 @@ class Cell(models.Model):
     image = models.ForeignKey(FishImage, on_delete=models.CASCADE, related_name="cells")
     # {"type": "polygon", "points": [{"x": 1.0, "y": 2.0}, ...]}  
     position = models.JSONField()
+    # Số thứ tự của nhân TRONG ẢNH (1, 2, 3...), đặt lại từ 1 cho mỗi ảnh; ổn định khi thêm/xóa nhân khác.
+    index = models.PositiveIntegerField(default=0)
     is_manual = models.BooleanField(default=False)
     is_excluded = models.BooleanField(default=False)  
     classification = models.CharField(  

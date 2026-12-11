@@ -6,13 +6,13 @@ from ..models import Case, Cell, Spot
 from .classification import classify_count, get_rule
 
 CSV_COLUMNS = [
-    "case_id", "image_id", "cell_id", "is_excluded", "green_spots", "red_spots", "classification", "spots",
+    "case_id", "image_id", "image_name", "cell_id", "cell_index", "is_excluded", "green_spots", "red_spots", "classification", "spots",
 ]
 
 
 def export_rows(case: Case, scope: str) -> list:
     rule = get_rule(case)
-    cells = Cell.objects.filter(image__case=case).order_by("image_id", "id").prefetch_related("spots")
+    cells = Cell.objects.filter(image__case=case).select_related("image").order_by("image_id", "index", "id").prefetch_related("spots")
     if scope == "valid":
         cells = cells.filter(is_excluded=False)
 
@@ -24,7 +24,9 @@ def export_rows(case: Case, scope: str) -> list:
             {
                 "case_id": case.id,
                 "image_id": cell.image_id,
+                "image_name": cell.image.display_name,
                 "cell_id": cell.id,
+                "cell_index": cell.index,
                 "is_excluded": cell.is_excluded,
                 "green_spots": by_color["green"],
                 "red_spots": by_color["red"],

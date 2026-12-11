@@ -80,7 +80,7 @@ const USER_KEY = "fish_user";
 
 function read(key: string): string | null {
   try {
-    return localStorage.getItem(key);
+    return sessionStorage.getItem(key);
   } catch {
     return null;
   }
@@ -88,10 +88,10 @@ function read(key: string): string | null {
 
 function write(key: string, value: string | null) {
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
   } catch {
-    /* localStorage không khả dụng: bỏ qua */
+    /* sessionStorage không khả dụng: bỏ qua */
   }
 }
 
@@ -426,6 +426,7 @@ export type CaseStatus = "pending" | "analyzing" | "completed" | "locked";
 
 export interface FishImageItem {
   id: number;
+  name: string;
   case_id: number;
   original_file: string | null;
   image_path: string;
@@ -497,6 +498,7 @@ export interface CanvasPoint {
 
 export interface CanvasCell {
   id: number;
+  index: number;
   image_id: number;
   position: { type: "polygon"; points: CanvasPoint[] };
   is_manual: boolean;

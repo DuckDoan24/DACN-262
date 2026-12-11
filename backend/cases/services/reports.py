@@ -156,7 +156,7 @@ def build_report_pdf(case: Case, user, conclusion: str = "", draft: bool = True)
 
     for image in case.images.order_by("id"):
         png = render_annotated_image(image)
-        heading = Paragraph(f"Ảnh #{image.id}", h2)
+        heading = Paragraph(_p(image.display_name), h2)
         if png is None:
             story.append(KeepTogether([heading, Paragraph("(Chưa có ảnh xem trước để minh họa.)", small)]))
             continue

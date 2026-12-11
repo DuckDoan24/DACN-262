@@ -13,11 +13,9 @@ def get_rule(case: Case) -> ClassificationRule:
 
 
 def classify_count(spot_count: int, rule: ClassificationRule):
-    if spot_count >= rule.abnormal_min_spot_count:
-        return ABNORMAL
     if spot_count == rule.normal_spot_count:
         return NORMAL
-    return None
+    return ABNORMAL
 
 
 def cells_with_counts(case: Case, rule: ClassificationRule, include_excluded=False):

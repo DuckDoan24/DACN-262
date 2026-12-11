@@ -229,6 +229,7 @@ function WorkspaceCanvas() {
     }));
     const restoredCells: CanvasCell[] = draftOffer.payload.cells.map((c, i) => ({
       id: c.id ?? -(i + 1),
+      index: cells.find((x) => x.id === c.id)?.index ?? Math.max(0, ...cells.map((x) => x.index)) + i + 1,
       image_id: imageId,
       position: c.position,
       is_manual: c.is_manual,
@@ -495,7 +496,7 @@ function WorkspaceCanvas() {
       pushHistory({ kind: "cell-points", cellId: updated.id, points: before });
       setCells((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setDirty(true);
-      setStatusMsg({ kind: "ok", text: `Đã cập nhật ranh giới nhân #${updated.id}.` });
+      setStatusMsg({ kind: "ok", text: `Đã cập nhật ranh giới Cell#${updated.index}.` });
     },
     onError: (err, { cellId, before }) => {
       // Ghi thất bại: trả viền nhân về vị trí trước khi kéo.
@@ -516,8 +517,8 @@ function WorkspaceCanvas() {
       setStatusMsg({
         kind: "ok",
         text: updated.is_excluded
-          ? `Đã loại bỏ nhân #${updated.id}.`
-          : `Đã khôi phục nhân #${updated.id}.`,
+          ? `Đã loại bỏ Cell#${updated.index}.`
+          : `Đã khôi phục Cell#${updated.index}.`,
       });
     },
     onError: (err) => setStatusMsg({ kind: "err", text: errorMessage(err) }),
@@ -770,9 +771,9 @@ function WorkspaceCanvas() {
                 aria-label="Chọn ảnh FISH"
                 className="rounded-lg border border-white/10 bg-[#0b1322] px-2 py-1 text-[11px] text-slate-200 outline-none"
               >
-                {images.map((img, i) => (
+                {images.map((img) => (
                   <option key={img.id} value={img.id}>
-                    Ảnh #{i + 1} ({img.width}×{img.height})
+                    {img.name} ({img.width}×{img.height})
                   </option>
                 ))}
               </select>
@@ -1159,7 +1160,7 @@ function WorkspaceCanvas() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-white">
-                      Cell #{cell.id}
+                      Cell#{cell.index}
                       {cell.is_excluded && (
                         <span className="ml-1.5 text-[10px] font-normal text-rose-400">
                           (Đã loại)

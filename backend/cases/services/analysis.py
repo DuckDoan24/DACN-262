@@ -13,7 +13,7 @@ from rest_framework.exceptions import APIException
 from ..exceptions import Conflict
 from ..models import Cell, FishImage, Spot
 from ..serializers import AIResultsSerializer
-from .canvas import reassign_spots
+from .canvas import next_cell_index, reassign_spots
 from .geometry import CellIndex
 
 logger = logging.getLogger(__name__)
@@ -131,12 +131,13 @@ def _save_results(image: FishImage, result: dict):
     with transaction.atomic():
         Spot.objects.filter(image=image, is_manual=False).delete()
         Cell.objects.filter(image=image, is_manual=False).delete()
+        first_index = next_cell_index(image)  # còn nhân thủ công thì đánh tiếp sau chúng; không thì bắt đầu từ 1
         created = [
             Cell.objects.create(
-                image=image, position=c["position"], is_manual=False,
+                image=image, index=first_index + n, position=c["position"], is_manual=False,
                 is_excluded=c["is_excluded"], classification=c["classification"],
             )
-            for c in cells
+            for n, c in enumerate(cells)
         ]
         index = CellIndex(Cell.objects.filter(image=image))
         Spot.objects.bulk_create([

@@ -103,6 +103,16 @@ def _parse_ordering(raw):
     return fields
 
 
+def _display_filename(raw_name: str) -> str:
+    """Tên tệp gốc để hiển thị: bỏ đường dẫn (kể cả kiểu Windows) và ký tự điều khiển, tối đa 255 ký tự (giữ phần mở rộng)."""
+    name = Path((raw_name or "").replace("\\", "/")).name
+    name = "".join(ch for ch in name if ch.isprintable()).strip()
+    if len(name) > 255:
+        suffix = Path(name).suffix[:20]
+        name = name[: 255 - len(suffix)] + suffix
+    return name or "image"
+
+
 def _auto_analyze(image):
     """Xác nhận tải ảnh = tự động chạy phân tích AI (nền). Lỗi khi khởi động phân tích không làm hỏng việc tải ảnh:
     ảnh vẫn được lưu và có thể bấm phân tích lại."""
@@ -225,13 +235,14 @@ class CaseImagesView(MethodPermissionsMixin, APIView):
         suffix = Path(uploaded_file.name).suffix.lower()
         width, height = _read_image_info(uploaded_file, suffix)
 
+        display_name = _display_filename(uploaded_file.name)  # tên gốc, chỉ để hiển thị
         uploaded_file.seek(0)
         uploaded_file.name = anonymous_filename(uploaded_file.name)  # tên gốc có thể chứa định danh bệnh nhân
         fish_image = None
         try:
             with transaction.atomic():
                 fish_image = FishImage.objects.create(
-                    case=case, original_file=uploaded_file, width=width, height=height
+                    case=case, name=display_name, original_file=uploaded_file, width=width, height=height
                 )
                 try:
                     generate_previews(fish_image)  # PNG 8-bit tạo ngay khi tải lên, không chờ AI

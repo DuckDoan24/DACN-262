@@ -3,7 +3,9 @@
 Ghi vào STORAGE_ROOT/previews/{image_id}/{dapi,red,green,composite}.png — cùng vị trí AI service dùng.
 QUY ƯỚC PHẢI GIỐNG ai_service/app/imaging.py (cách gán kênh + chuẩn hóa phân vị): nếu đổi một bên phải đổi cả bên kia.
   - PNG / TIFF RGB: R = red, G = green, B = dapi. Ảnh xám: chỉ dapi.
-  - TIFF đa kênh: thứ tự theo settings.FISH_CHANNEL_ORDER (mặc định dapi,green,red); Z-stack lấy max-projection.
+  - TIFF đa kênh: thứ tự theo settings.FISH_CHANNEL_ORDER (mặc định dapi,green,red).
+  - Z-stack: dồn về 2D theo settings.FISH_ZSTACK_MODE (max | focus | mean). TIFF nhiều trang không metadata (trục 'I'):
+    <= FISH_I_AXIS_CHANNEL_MAX trang => các kênh, nhiều hơn => Z-stack.
 """
 import logging
 import os
@@ -42,28 +44,69 @@ def _read_png(path: Path):
     return np.moveaxis(data[:, :, :3], -1, 0), "rgb"
 
 
+def _focus_score(plane):
+    """Phương sai của Laplacian (càng lớn càng nét). Giống ai_service/app/imaging.py."""
+    lap = 4 * plane[1:-1, 1:-1] - plane[:-2, 1:-1] - plane[2:, 1:-1] - plane[1:-1, :-2] - plane[1:-1, 2:]
+    return float(lap.var())
+
+
+def project_z(data, mode):
+    """data: (Z, C, Y, X) -> (C, Y, X)."""
+    if data.shape[0] == 1:
+        return data[0]
+    if mode == "max":
+        return data.max(axis=0)
+    if mode == "mean":
+        return data.mean(axis=0).astype(np.float32)
+    if mode == "focus":
+        out = np.empty(data.shape[1:], data.dtype)
+        for c in range(data.shape[1]):
+            scores = [_focus_score(data[z, c].astype(np.float32)) for z in range(data.shape[0])]
+            out[c] = data[int(np.argmax(scores)), c]
+        return out
+    raise PreviewError(f"FISH_ZSTACK_MODE không hợp lệ: {mode} (chọn max, focus hoặc mean).")
+
+
 def _read_tiff(path: Path):
     import tifffile
 
+    mode = getattr(settings, "FISH_ZSTACK_MODE", "max")
+    i_max = getattr(settings, "FISH_I_AXIS_CHANNEL_MAX", 4)
     try:
         with tifffile.TiffFile(str(path)) as tif:
             series = tif.series[0]
-            data, axes = series.asarray(), series.axes
+            axes = series.axes
+            if int(np.prod(series.shape)) > getattr(settings, "FISH_MAX_VOXELS", 400_000_000):
+                raise PreviewError(f"Ảnh quá lớn ({'x'.join(map(str, series.shape))}).")
+            data = series.asarray()
+    except PreviewError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise PreviewError(f"Không đọc được TIFF: {exc}") from exc
     kind = "multi"
     if "S" in axes:
         axes, kind = axes.replace("S", "C"), "rgb"
-    for ax in [a for a in axes if a not in "CYX"]:
-        pos = axes.index(ax)
-        data = data.max(axis=pos) if ax == "Z" else np.take(data, 0, axis=pos)
+    # Trục chung 'I'/'Q' (nhiều trang không metadata): ít trang -> kênh, nhiều trang -> Z-stack
+    for generic in [a for a in axes if a in "IQ"]:
+        pos = axes.index(generic)
+        if "Z" in axes and "C" in axes:
+            data, axes = np.take(data, 0, axis=pos), axes.replace(generic, "")
+        elif "C" not in axes and data.shape[pos] <= i_max:
+            axes = axes.replace(generic, "C")
+        elif "Z" not in axes:
+            axes = axes.replace(generic, "Z")
+        else:
+            axes = axes.replace(generic, "C")
+    for ax in [a for a in axes if a not in "ZCYX"]:
+        data = np.take(data, 0, axis=axes.index(ax))
         axes = axes.replace(ax, "")
-    if "C" not in axes:
-        data, axes = data[None], "C" + axes
-    if set(axes) != set("CYX"):
+    if "Y" not in axes or "X" not in axes:
         raise PreviewError(f"Cấu trúc trục TIFF không hỗ trợ: {series.axes}")
-    data = np.transpose(data, [axes.index(a) for a in "CYX"])
-    return (data[:3] if kind == "rgb" else data), kind
+    for need in ("Z", "C"):
+        if need not in axes:
+            data, axes = data[None], need + axes
+    data = project_z(np.transpose(data, [axes.index(a) for a in "ZCYX"]), mode)
+    return (data[:3] if kind == "rgb" and data.shape[0] > 3 else data), kind
 
 
 def load_channels(path: Path):

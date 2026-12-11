@@ -158,24 +158,44 @@ def flag_excluded(nuclei: List[Nucleus], cfg: Settings):
 
 
 # ----------------------------------------------------------------------------- 4. Đốm huỳnh quang
-def detect_spots(channel01: np.ndarray, nuclei_mask: np.ndarray, cfg: Settings) -> List[tuple]:
-    """DoG/LoG + cực trị cục bộ. Trả list (x, y) subpixel, chỉ trong (vùng nhân đã nở nhẹ)."""
-    sigma = cfg.spot_sigma
-    background = cv2.GaussianBlur(channel01, (0, 0), sigma * 6)
-    x = channel01 - background                                      # không cắt âm: giữ nhiễu đối xứng để MAD đúng
-    response = -ndi.gaussian_laplace(x, sigma) * sigma ** 2        # đốm sáng -> đáp ứng dương (chuẩn hóa theo scale)
+def _log_response(channel01: np.ndarray, sigmas) -> np.ndarray:
+    """LoG chuẩn hóa theo scale, lấy cực đại qua các tỉ lệ (đốm sáng -> đáp ứng dương)."""
+    best = None
+    for sigma in sigmas:
+        background = cv2.GaussianBlur(channel01, (0, 0), sigma * 6)
+        x = channel01 - background                     # không cắt âm: giữ nhiễu đối xứng để MAD đúng
+        r = -ndi.gaussian_laplace(x, sigma) * sigma ** 2
+        best = r if best is None else np.maximum(best, r)
+    return best
+
+
+def detect_spots(channel01: np.ndarray, nuclei_mask: np.ndarray, cfg: Settings):
+    """DoG/LoG đa tỉ lệ + cực trị cục bộ. Trả (list (x, y) subpixel trong vùng nhân, dict chẩn đoán)."""
+    response = _log_response(channel01, cfg.spot_sigmas)
     region = ndi.binary_dilation(nuclei_mask, structure=disk(2))
+    diag = {"channel_p50": round(float(np.percentile(channel01, 50)), 4),
+            "channel_p99": round(float(np.percentile(channel01, 99)), 4),
+            "max_response": round(float(response.max()), 4)}
     if not region.any():
-        return []
+        return [], {**diag, "threshold": None, "candidates_in_nuclei": 0, "candidates_outside_nuclei": 0}
     vals = response[region]
     med = float(np.median(vals))
     mad = float(np.median(np.abs(vals - med))) * 1.4826
     threshold = max(med + cfg.spot_k * mad, cfg.spot_min_response)
-    peaks = peak_local_max(
-        response, min_distance=cfg.spot_min_distance, threshold_abs=threshold,
-        labels=region.astype(np.int32), exclude_border=False, num_peaks=cfg.max_spots_per_channel,
-    )
-    h, w = x.shape
+
+    def peaks_in(labels):
+        return peak_local_max(
+            response, min_distance=cfg.spot_min_distance, threshold_abs=threshold,
+            labels=labels, exclude_border=False, num_peaks=cfg.max_spots_per_channel,
+        )
+
+    peaks = peaks_in(region.astype(np.int32))
+    outside = len(peaks_in(np.ones(response.shape, np.int32))) - len(peaks)   # đốm có nhưng nằm ngoài mọi nhân
+    diag.update(noise_mad=round(mad, 4), threshold=round(threshold, 4),
+                candidates_in_nuclei=int(len(peaks)), candidates_outside_nuclei=int(max(outside, 0)))
+
+    h, w = channel01.shape
+    x = channel01 - cv2.GaussianBlur(channel01, (0, 0), cfg.spot_sigmas[0] * 6)
     points = []
     for py, px in peaks:                                            # tinh chỉnh tâm: trọng tâm cường độ 3x3
         y0, y1, x0, x1 = max(py - 1, 0), min(py + 2, h), max(px - 1, 0), min(px + 2, w)
@@ -186,7 +206,7 @@ def detect_spots(channel01: np.ndarray, nuclei_mask: np.ndarray, cfg: Settings) 
             continue
         ys, xs = np.mgrid[y0:y1, x0:x1]
         points.append((float((xs * win).sum() / total), float((ys * win).sum() / total)))
-    return points
+    return points, diag
 
 
 # ----------------------------------------------------------------------------- 5. Gán đốm vào nhân
@@ -212,7 +232,7 @@ def assign_spots(nuclei: List[Nucleus], spots: List[dict]):
 # ----------------------------------------------------------------------------- Chạy toàn bộ
 def run_pipeline(image_id: int, image_path: Path, cfg: Settings) -> dict:
     t0 = time.perf_counter()
-    ch = load_channels(image_path, cfg.channel_order, cfg.max_pixels)
+    ch = load_channels(image_path, cfg.channel_order, cfg.max_pixels, cfg.zstack_mode, cfg.i_axis_channel_max, cfg.max_voxels)
     norm, dapi_enh = preprocess(ch)
 
     labels, segmenter = segment_nuclei(norm["dapi"], dapi_enh, cfg)
@@ -220,10 +240,11 @@ def run_pipeline(image_id: int, image_path: Path, cfg: Settings) -> dict:
     flag_excluded(nuclei, cfg)
 
     nuclei_mask = labels > 0
-    raw_spots = []
+    raw_spots, spot_diag = [], {}
     for color in ("green", "red"):
         if color in norm:
-            for x, y in detect_spots(norm[color], nuclei_mask, cfg):
+            pts, spot_diag[color] = detect_spots(norm[color], nuclei_mask, cfg)
+            for x, y in pts:
                 x, y = min(max(x, 0.0), ch.width - 1.0), min(max(y, 0.0), ch.height - 1.0)
                 raw_spots.append({"position": {"x": round(x, 2), "y": round(y, 2)}, "color": color})
     spots, owners = assign_spots(nuclei, raw_spots)
@@ -255,12 +276,15 @@ def run_pipeline(image_id: int, image_path: Path, cfg: Settings) -> dict:
             "segmenter": segmenter,
             "image_size": {"width": ch.width, "height": ch.height},
             "channels": ch.names,
+            "z_planes": ch.z_planes,
+            "zstack_mode": cfg.zstack_mode if ch.z_planes > 1 else None,
             "total_cells": len(nuclei),
             "valid_cells": len(valid),
             "excluded_cells": len(nuclei) - len(valid),
             "excluded_reasons": {r: sum(1 for n in nuclei if n.reason == r) for r in {n.reason for n in nuclei if n.reason}},
             "spots_by_color": by_color,
             "dropped_spots_outside_nuclei": len(raw_spots) - len(spots),
+            "spot_detection": spot_diag,   # chẩn đoán: ngưỡng, nhiễu, số ứng viên trong/ngoài nhân
             "previews": sorted(previews),
             "elapsed_seconds": round(time.perf_counter() - t0, 3),
         },
