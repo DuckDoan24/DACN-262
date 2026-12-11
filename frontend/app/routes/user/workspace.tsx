@@ -23,6 +23,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Circle, Image as KonvaImage, Layer, Line, Stage } from "react-konva";
 import { Link, Navigate, useParams } from "react-router";
 
+import { blobToSource, loadOriginalImage } from "@/lib/image-loader";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   casesApi,
   errorMessage,
@@ -38,21 +46,31 @@ import { useDocumentTitle } from "@/lib/hooks";
 
 type Tool = "pan" | "edit" | "add-green" | "add-red" | "delete-spot";
 
-interface Snapshot {
-  cells: CanvasCell[];
-  spots: CanvasSpot[];
-}
+/**
+ * Mỗi thao tác hiệu chỉnh đã được ghi lên server ngay (POST/DELETE spot, PATCH/DELETE cell),
+ * nên Undo phải gọi API NGƯỢC lại chứ không chỉ khôi phục state phía client.
+ */
+type HistoryEntry =
+  | { kind: "add-spot"; spotId: number }
+  | { kind: "delete-spot"; spot: CanvasSpot }
+  | { kind: "cell-points"; cellId: number; points: CanvasPoint[] }
+  | { kind: "toggle-cell"; cellId: number; wasExcluded: boolean };
+
+const HISTORY_LIMIT = 30;
+
+/** id âm = bản ghi tạm (khôi phục từ nháp, chưa có trên server) → gửi null để server tạo mới. */
+const serverId = (id: number) => (id > 0 ? id : null);
 
 function toAnnotationsPayload(cells: CanvasCell[], spots: CanvasSpot[]): AnnotationsPayload {
   return {
     cells: cells.map((c) => ({
-      id: c.id,
+      id: serverId(c.id),
       position: c.position,
       is_excluded: c.is_excluded,
       is_manual: c.is_manual,
     })),
     spots: spots.map((s) => ({
-      id: s.id,
+      id: serverId(s.id),
       cell_id: s.cell_id,
       position: s.position,
       color: s.color,
@@ -103,6 +121,8 @@ function ChannelToggle({
 
 export default function WorkspaceRoute() {
   if (!getAccessToken()) return <Navigate to="/login" replace />;
+  // Workspace nằm ngoài UserShell nên phải tự chặn Admin (API Canvas chỉ dành cho KTV, CG).
+  if (getSessionUser()?.role === "AD") return <Navigate to="/monitoring" replace />;
   return <WorkspaceCanvas />;
 }
 
@@ -136,8 +156,20 @@ function WorkspaceCanvas() {
   // Local editable state + Undo history
   const [cells, setCells] = useState<CanvasCell[]>([]);
   const [spots, setSpots] = useState<CanvasSpot[]>([]);
-  const [history, setHistory] = useState<Snapshot[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
+  const [draftOffer, setDraftOffer] = useState<{ payload: AnnotationsPayload; saved_at: string } | null>(
+    null,
+  );
+
+  // Luôn giữ bản mới nhất của cells/spots cho timer lưu nháp mà không phải tạo lại interval.
+  const cellsRef = useRef<CanvasCell[]>([]);
+  const spotsRef = useRef<CanvasSpot[]>([]);
+  useEffect(() => {
+    cellsRef.current = cells;
+    spotsRef.current = spots;
+  }, [cells, spots]);
 
   useEffect(() => {
     if (canvasQuery.data) {
@@ -145,8 +177,13 @@ function WorkspaceCanvas() {
       setSpots(canvasQuery.data.spots);
       setHistory([]);
       setDirty(false);
+      setDraftOffer(null);
     }
   }, [canvasQuery.data]);
+
+  const pushHistory = useCallback((entry: HistoryEntry) => {
+    setHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), entry]);
+  }, []);
 
   const [selectedCellId, setSelectedCellId] = useState<number | null>(null);
   const [showExcluded, setShowExcluded] = useState(true);
@@ -160,6 +197,55 @@ function WorkspaceCanvas() {
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
 
   const canEdit = isDoctor && !item?.is_locked && Boolean(activeImage);
+
+  // Có bản nháp tự động lưu trên server → đề nghị khôi phục (FR-20, NFR lưu nháp 30 giây).
+  const loadedImageId = canvasQuery.data?.image.id;
+  useEffect(() => {
+    if (!canEdit || !loadedImageId) return;
+    let cancelled = false;
+    casesApi
+      .getAnnotationsDraft(loadedImageId)
+      .then((draft) => {
+        if (!cancelled && draft) setDraftOffer(draft);
+      })
+      .catch(() => {
+        /* không có nháp hoặc lỗi mạng: bỏ qua */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canEdit, loadedImageId]);
+
+  function restoreDraft() {
+    if (!draftOffer || !activeImage) return;
+    const imageId = activeImage.id;
+    const restoredSpots: CanvasSpot[] = draftOffer.payload.spots.map((sp, i) => ({
+      id: sp.id ?? -(i + 1),
+      image_id: imageId,
+      cell_id: sp.cell_id ?? null,
+      position: sp.position,
+      color: sp.color,
+      is_manual: sp.is_manual,
+    }));
+    const restoredCells: CanvasCell[] = draftOffer.payload.cells.map((c, i) => ({
+      id: c.id ?? -(i + 1),
+      image_id: imageId,
+      position: c.position,
+      is_manual: c.is_manual,
+      is_excluded: c.is_excluded,
+      classification: null,
+      spot_count: restoredSpots.filter((sp) => sp.cell_id === c.id).length,
+    }));
+    setCells(restoredCells);
+    setSpots(restoredSpots);
+    setHistory([]);
+    setDirty(true);
+    setDraftOffer(null);
+    setStatusMsg({
+      kind: "warn",
+      text: "Đã khôi phục bản nháp. Bấm “Lưu thay đổi” để ghi chính thức lên máy chủ.",
+    });
+  }
   const activeCellId = selectedCellId ?? cells[0]?.id ?? null;
   const imgW = activeImage?.width || 800;
   const imgH = activeImage?.height || 600;
@@ -208,61 +294,126 @@ function WorkspaceCanvas() {
     return "composite";
   }, [channels]);
 
-  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  const [bgImage, setBgImage] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
+  const [bgStatus, setBgStatus] = useState<{ kind: "loading" | "ok" | "error"; text?: string }>({
+    kind: "loading",
+  });
 
   useEffect(() => {
     if (!activeImage?.id) {
       setBgImage(null);
+      setBgStatus({ kind: "error", text: "Ca này chưa có ảnh nào." });
       return;
     }
+    const image = activeImage;
     let cancelled = false;
-    let objectUrl: string | null = null;
+    let revoke: () => void = () => {};
+    setBgStatus({ kind: "loading" });
 
     async function load() {
+      // 1) Ảnh xem trước PNG 8-bit do AI Service sinh ra (chỉ có sau khi phân tích).
+      let previewNote = "";
       try {
-        objectUrl = await casesApi.fetchChannelImageUrl(activeImage!.id, channelName);
-      } catch {
-        objectUrl = null;
+        const blob = await casesApi.fetchChannelImageBlob(image.id, channelName);
+        if (blob) {
+          const res = await blobToSource(blob, channels);
+          if (cancelled) return res.kind === "ok" ? res.revoke() : undefined;
+          if (res.kind === "ok") {
+            revoke = res.revoke;
+            setBgImage(res.source);
+            setBgStatus({ kind: "ok" });
+            return;
+          }
+          previewNote = res.reason;
+        } else {
+          previewNote = "chưa có ảnh xem trước theo kênh (ảnh chưa được AI phân tích)";
+        }
+      } catch (err) {
+        previewNote = errorMessage(err);
       }
-      const src = objectUrl ?? activeImage!.original_file;
-      if (!src || cancelled) {
-        if (!cancelled) setBgImage(null);
+
+      // 2) Dự phòng: tải ảnh gốc có kèm token, tự giải mã TIFF trong trình duyệt.
+      if (!image.original_file) {
+        if (!cancelled) {
+          setBgImage(null);
+          setBgStatus({ kind: "error", text: `Không có ảnh để hiển thị: ${previewNote}.` });
+        }
         return;
       }
-      const img = new window.Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        if (!cancelled) setBgImage(img);
-      };
-      img.onerror = () => {
-        if (!cancelled) setBgImage(null);
-      };
-      img.src = src;
+      const res = await loadOriginalImage(image.original_file, channels);
+      if (cancelled) {
+        if (res.kind === "ok") res.revoke();
+        return;
+      }
+      if (res.kind === "ok") {
+        revoke = res.revoke;
+        setBgImage(res.source);
+        setBgStatus({ kind: "ok" });
+      } else {
+        setBgImage(null);
+        setBgStatus({ kind: "error", text: `${res.reason} (Ảnh xem trước: ${previewNote}.)` });
+      }
     }
 
     void load();
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      revoke();
     };
-  }, [activeImage, channelName]);
+    // channels chỉ ảnh hưởng khi tự giải mã TIFF nhiều trang; channelName đã đổi theo channels.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeImage, channelName, channels.dapi, channels.fitc, channels.tritc]);
 
-  const pushHistory = useCallback(() => {
-    setHistory((prev) => [...prev.slice(-29), { cells, spots }]);
-  }, [cells, spots]);
+  // Undo: thực hiện thao tác ngược trên server rồi cập nhật state (FR-18, luồng A1).
+  const undoMutation = useMutation({
+    mutationFn: async (entry: HistoryEntry) => {
+      switch (entry.kind) {
+        case "add-spot":
+          if (entry.spotId > 0) await casesApi.deleteSpot(entry.spotId);
+          return { entry } as const;
+        case "delete-spot": {
+          const res = await casesApi.addSpot(activeImage!.id, entry.spot.position, entry.spot.color);
+          return { entry, spot: res.spot } as const;
+        }
+        case "cell-points":
+          return { entry, cell: await casesApi.updateCell(entry.cellId, entry.points) } as const;
+        case "toggle-cell":
+          return {
+            entry,
+            cell: entry.wasExcluded
+              ? await casesApi.excludeCell(entry.cellId)
+              : await casesApi.restoreCell(entry.cellId),
+          } as const;
+      }
+    },
+    onSuccess: (res) => {
+      const { entry } = res;
+      setHistory((prev) => prev.slice(0, -1));
+      if (entry.kind === "add-spot") {
+        setSpots((prev) => prev.filter((sp) => sp.id !== entry.spotId));
+      } else if (entry.kind === "delete-spot" && "spot" in res && res.spot) {
+        const newSpot: CanvasSpot = res.spot;
+        setSpots((prev) => [...prev, newSpot]);
+        // Đốm được tạo lại có id mới: cập nhật các bước cũ còn tham chiếu id cũ.
+        setHistory((prev) =>
+          prev.map((h) =>
+            h.kind === "add-spot" && h.spotId === entry.spot.id ? { ...h, spotId: newSpot.id } : h,
+          ),
+        );
+      } else if ("cell" in res && res.cell) {
+        const updated = res.cell;
+        setCells((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      setDirty(true);
+      setStatusMsg({ kind: "ok", text: "Đã hoàn tác 1 bước." });
+    },
+    onError: (err) => setStatusMsg({ kind: "err", text: `Không hoàn tác được: ${errorMessage(err)}` }),
+  });
 
   const handleUndo = useCallback(() => {
-    if (!canEdit || history.length === 0) return;
-    const last = history[history.length - 1];
-    setHistory((prev) => prev.slice(0, -1));
-    setCells(last.cells);
-    setSpots(last.spots);
-    setDirty(true);
-    setStatusMsg({
-      kind: "ok",
-      text: "Đã hoàn tác 1 bước (bấm 'Lưu thay đổi' để đồng bộ máy chủ).",
-    });
-  }, [canEdit, history]);
+    if (!canEdit || history.length === 0 || undoMutation.isPending) return;
+    undoMutation.mutate(history[history.length - 1]);
+  }, [canEdit, history, undoMutation]);
 
   // Keyboard shortcut: Ctrl+Z / Cmd+Z
   useEffect(() => {
@@ -278,30 +429,41 @@ function WorkspaceCanvas() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleUndo]);
 
-  // Auto-save draft every 30s when dirty (FR-20)
+  // Tự động lưu nháp mỗi 30 giây khi có thay đổi (FR-20 / NFR).
+  // Đọc dữ liệu qua ref để timer không bị khởi động lại sau mỗi lần chỉnh sửa.
   useEffect(() => {
     if (!canEdit || !dirty || !activeImage?.id) return;
+    const imageId = activeImage.id;
     const timer = window.setInterval(async () => {
       try {
         const res = await casesApi.saveAnnotationsDraft(
-          activeImage.id,
-          toAnnotationsPayload(cells, spots),
+          imageId,
+          toAnnotationsPayload(cellsRef.current, spotsRef.current),
         );
-        const dt = new Date(res.saved_at);
-        setDraftSavedAt(dt.toLocaleTimeString("vi-VN"));
+        setDraftSavedAt(new Date(res.saved_at).toLocaleTimeString("vi-VN"));
       } catch {
-        /* ignore background draft error */
+        /* lỗi lưu nháp nền: bỏ qua, lần sau thử lại */
       }
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [canEdit, dirty, activeImage?.id, cells, spots]);
+  }, [canEdit, dirty, activeImage?.id]);
+
+  // Cảnh báo khi đóng/tải lại tab mà chưa lưu chính thức.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   // Mutations
   const addSpotMutation = useMutation({
     mutationFn: ({ pos, color }: { pos: CanvasPoint; color: "green" | "red" }) =>
       casesApi.addSpot(activeImage!.id, pos, color),
     onSuccess: (res) => {
-      pushHistory();
+      pushHistory({ kind: "add-spot", spotId: res.spot.id });
       setSpots((prev) => [...prev, res.spot]);
       setDirty(true);
       if (res.warning) {
@@ -314,9 +476,11 @@ function WorkspaceCanvas() {
   });
 
   const deleteSpotMutation = useMutation({
-    mutationFn: (spotId: number) => casesApi.deleteSpot(spotId),
+    // Đốm tạm (id âm, từ nháp) chưa có trên server: chỉ xóa phía client.
+    mutationFn: (spotId: number) => (spotId > 0 ? casesApi.deleteSpot(spotId) : Promise.resolve()),
     onSuccess: (_, spotId) => {
-      pushHistory();
+      const removed = spots.find((s) => s.id === spotId);
+      if (removed) pushHistory({ kind: "delete-spot", spot: removed });
       setSpots((prev) => prev.filter((s) => s.id !== spotId));
       setDirty(true);
       setStatusMsg({ kind: "ok", text: `Đã xóa đốm tín hiệu #${spotId}.` });
@@ -325,21 +489,28 @@ function WorkspaceCanvas() {
   });
 
   const updateCellMutation = useMutation({
-    mutationFn: ({ cellId, points }: { cellId: number; points: CanvasPoint[] }) =>
+    mutationFn: ({ cellId, points }: { cellId: number; points: CanvasPoint[]; before: CanvasPoint[] }) =>
       casesApi.updateCell(cellId, points),
-    onSuccess: (updated) => {
+    onSuccess: (updated, { before }) => {
+      pushHistory({ kind: "cell-points", cellId: updated.id, points: before });
       setCells((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setDirty(true);
       setStatusMsg({ kind: "ok", text: `Đã cập nhật ranh giới nhân #${updated.id}.` });
     },
-    onError: (err) => setStatusMsg({ kind: "err", text: errorMessage(err) }),
+    onError: (err, { cellId, before }) => {
+      // Ghi thất bại: trả viền nhân về vị trí trước khi kéo.
+      setCells((prev) =>
+        prev.map((c) => (c.id === cellId ? { ...c, position: { ...c.position, points: before } } : c)),
+      );
+      setStatusMsg({ kind: "err", text: errorMessage(err) });
+    },
   });
 
   const toggleCellExcludeMutation = useMutation({
     mutationFn: (cell: CanvasCell) =>
       cell.is_excluded ? casesApi.restoreCell(cell.id) : casesApi.excludeCell(cell.id),
     onSuccess: (updated) => {
-      pushHistory();
+      pushHistory({ kind: "toggle-cell", cellId: updated.id, wasExcluded: !updated.is_excluded });
       setCells((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setDirty(true);
       setStatusMsg({
@@ -358,6 +529,7 @@ function WorkspaceCanvas() {
     onSuccess: (payload) => {
       setCells(payload.cells);
       setSpots(payload.spots);
+      setHistory([]); // id có thể đã đổi sau khi ghi hàng loạt
       setDirty(false);
       void queryClient.invalidateQueries({ queryKey: ["canvas", activeImage?.id] });
       void queryClient.invalidateQueries({ queryKey: ["case-summary", caseId] });
@@ -375,12 +547,17 @@ function WorkspaceCanvas() {
     },
     onSuccess: () => {
       setDirty(false);
+      setHistory([]);
+      setLockConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ["case", caseId] });
       void queryClient.invalidateQueries({ queryKey: ["cases"] });
       void queryClient.invalidateQueries({ queryKey: ["case-summary", caseId] });
       setStatusMsg({ kind: "ok", text: "Đã phê duyệt & khóa kết quả ca xét nghiệm!" });
     },
-    onError: (err) => setStatusMsg({ kind: "err", text: errorMessage(err) }),
+    onError: (err) => {
+      setLockConfirmOpen(false);
+      setStatusMsg({ kind: "err", text: errorMessage(err) });
+    },
   });
 
   // Canvas interactions
@@ -434,10 +611,30 @@ function WorkspaceCanvas() {
     );
   }
 
+  // Toạ độ viền nhân trước khi kéo, dùng cho Undo và để hoàn lại nếu ghi thất bại.
+  const dragOriginRef = useRef<CanvasPoint[] | null>(null);
+
+  function handleVertexDragStart(cellId: number) {
+    dragOriginRef.current = cells.find((c) => c.id === cellId)?.position.points ?? null;
+  }
+
   function handleVertexDragEnd(cellId: number) {
     const target = cells.find((c) => c.id === cellId);
-    if (!target) return;
-    updateCellMutation.mutate({ cellId, points: target.position.points });
+    const before = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (!target || !before) return;
+    updateCellMutation.mutate({ cellId, points: target.position.points, before });
+  }
+
+  function handleSelectImage(imageId: number) {
+    if (
+      dirty &&
+      !window.confirm("Ảnh hiện tại có hiệu chỉnh chưa “Lưu thay đổi”. Chuyển ảnh và bỏ các hiệu chỉnh này?")
+    ) {
+      return;
+    }
+    setActiveImageId(imageId);
+    setSelectedCellId(null);
   }
 
   const activeChannelLabel =
@@ -564,15 +761,12 @@ function WorkspaceCanvas() {
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-2 font-medium text-slate-300">
               <span className="size-2 rounded-full bg-emerald-400" />
-              {item?.case_code ?? `Case #${caseId}`}
+              {item?.name ?? `Case #${caseId}`}
             </span>
             {images.length > 1 && (
               <select
                 value={activeImage?.id ?? ""}
-                onChange={(e) => {
-                  setActiveImageId(Number(e.target.value));
-                  setSelectedCellId(null);
-                }}
+                onChange={(e) => handleSelectImage(Number(e.target.value))}
                 aria-label="Chọn ảnh FISH"
                 className="rounded-lg border border-white/10 bg-[#0b1322] px-2 py-1 text-[11px] text-slate-200 outline-none"
               >
@@ -597,6 +791,31 @@ function WorkspaceCanvas() {
                     : "Bấm vào đốm để xóa"}
           </span>
         </div>
+
+        {draftOffer && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/20 bg-cyan-500/10 px-5 py-2 text-xs text-cyan-200">
+            <span>
+              Có bản nháp tự động lưu lúc{" "}
+              {new Date(draftOffer.saved_at).toLocaleString("vi-VN")}. Khôi phục bản nháp này?
+            </span>
+            <span className="flex gap-2">
+              <button
+                type="button"
+                onClick={restoreDraft}
+                className="rounded-md bg-cyan-400 px-2.5 py-1 font-semibold text-slate-950 hover:bg-cyan-300"
+              >
+                Khôi phục
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraftOffer(null)}
+                className="rounded-md border border-white/15 px-2.5 py-1 text-slate-300 hover:text-white"
+              >
+                Bỏ qua
+              </button>
+            </span>
+          </div>
+        )}
 
         {statusMsg && (
           <div
@@ -634,6 +853,21 @@ function WorkspaceCanvas() {
               Hồ sơ chưa có ảnh FISH nào. Hãy tải ảnh lên ở trang Chi tiết Hồ sơ.
             </div>
           ) : (
+            <>
+            {bgStatus.kind !== "ok" && (
+              <div className="pointer-events-none absolute inset-x-0 top-6 z-10 flex justify-center px-6">
+                <div
+                  role="status"
+                  className={`max-w-xl rounded-xl border px-4 py-2.5 text-center text-xs leading-relaxed ${
+                    bgStatus.kind === "loading"
+                      ? "border-white/10 bg-[#0c1526]/90 text-slate-400"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                  }`}
+                >
+                  {bgStatus.kind === "loading" ? "Đang tải ảnh tiêu bản…" : bgStatus.text}
+                </div>
+              </div>
+            )}
             <Stage
               ref={stageRef}
               width={stageSize.width}
@@ -718,7 +952,7 @@ function WorkspaceCanvas() {
                           stroke="#020617"
                           strokeWidth={1.5 / view.scale}
                           draggable
-                          onDragStart={() => pushHistory()}
+                          onDragStart={() => handleVertexDragStart(cell.id)}
                           onDragMove={(e) =>
                             handleVertexDragMove(cell.id, idx, e.target.x(), e.target.y())
                           }
@@ -750,6 +984,7 @@ function WorkspaceCanvas() {
                   ))}
               </Layer>
             </Stage>
+            </>
           )}
         </div>
 
@@ -854,7 +1089,7 @@ function WorkspaceCanvas() {
 
               <button
                 type="button"
-                disabled={history.length === 0}
+                disabled={history.length === 0 || undoMutation.isPending}
                 onClick={handleUndo}
                 title="Hoàn tác (Ctrl+Z)"
                 aria-label="Hoàn tác"
@@ -871,10 +1106,10 @@ function WorkspaceCanvas() {
       <aside className="flex w-full shrink-0 flex-col border-t border-white/8 bg-[#0b1322] p-5 lg:w-[310px] lg:border-t-0 lg:border-l">
         <div>
           <h1 className="text-base font-bold text-white">
-            {item?.description || item?.case_code || `Case #${caseId}`}
+            {item?.description || item?.name || `Case #${caseId}`}
           </h1>
           <div className="mt-0.5 text-xs text-slate-500">
-            Mã hồ sơ {item?.case_code || "—"}
+            Mã hồ sơ {item?.name || "—"}
           </div>
         </div>
 
@@ -1000,7 +1235,7 @@ function WorkspaceCanvas() {
           <button
             type="button"
             disabled={lockMutation.isPending || item?.is_locked || !isDoctor}
-            onClick={() => lockMutation.mutate()}
+            onClick={() => setLockConfirmOpen(true)}
             className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#22d3ee] text-xs font-bold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.3)] transition-colors hover:bg-cyan-300 disabled:opacity-60"
           >
             {item?.is_locked ? <IconLock size={15} /> : <IconCheck size={15} />}
@@ -1014,6 +1249,46 @@ function WorkspaceCanvas() {
           </button>
         </div>
       </aside>
+
+      {/* Hộp thoại xác nhận khóa kết quả (FR-20, luồng thay thế A1) */}
+      <Dialog
+        open={lockConfirmOpen}
+        onOpenChange={(open) => {
+          if (!lockMutation.isPending) setLockConfirmOpen(open);
+        }}
+      >
+        <DialogContent
+          overlayClassName="bg-[#020617]/80 backdrop-blur-[8px]"
+          className="max-w-[440px] rounded-2xl border border-white/10 bg-[#0d1524] text-slate-100"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-white">Phê duyệt & khóa kết quả?</DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed text-slate-400">
+              Sau khi khóa, mọi công cụ hiệu chỉnh của ca <b className="text-slate-200">{item?.name}</b> sẽ
+              bị vô hiệu hóa và không thể mở lại.
+              {dirty && " Các hiệu chỉnh chưa lưu của ảnh hiện tại sẽ được lưu trước khi khóa."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={lockMutation.isPending}
+              onClick={() => setLockConfirmOpen(false)}
+              className="h-9 rounded-lg border border-white/10 px-4 text-xs font-semibold text-slate-300 hover:bg-white/5"
+            >
+              Hủy bỏ
+            </button>
+            <button
+              type="button"
+              disabled={lockMutation.isPending}
+              onClick={() => lockMutation.mutate()}
+              className="h-9 rounded-lg bg-cyan-400 px-4 text-xs font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
+            >
+              {lockMutation.isPending ? "Đang khóa..." : "Xác nhận khóa"}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

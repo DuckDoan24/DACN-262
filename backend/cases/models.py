@@ -7,9 +7,7 @@ from django.utils import timezone
 class Case(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Chờ xử lý"
-        ANALYZING = "analyzing", "Đang phân tích"
         COMPLETED = "completed", "Đã hoàn thành"
-        LOCKED = "locked", "Đã khóa"
 
     name = models.CharField(max_length=150, unique=True)  # mã mẫu
     case_code = models.CharField(max_length=150, unique=True)
@@ -40,14 +38,15 @@ class Case(models.Model):
             self.case_code = self.name
         if not self.name and self.case_code:
             self.name = self.case_code
-        if self.status == self.Status.LOCKED:
+        if self.is_locked or self.status == self.Status.COMPLETED:  # completed <=> is_locked
             self.is_locked = True
+            self.status = self.Status.COMPLETED
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
             update_fields = set(update_fields)
             update_fields.add("updated_at")
-            if "status" in update_fields and self.status == self.Status.LOCKED:
-                update_fields.add("is_locked")
+            if {"status", "is_locked"} & update_fields:
+                update_fields.update({"status", "is_locked"})
             if "name" in update_fields and not self.case_code:
                 update_fields.add("case_code")
             kwargs["update_fields"] = update_fields

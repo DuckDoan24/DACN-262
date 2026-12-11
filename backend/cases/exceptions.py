@@ -23,7 +23,20 @@ class Conflict(APIException):
     default_code = "conflict"
 
 
+class PayloadTooLarge(APIException):
+    status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    default_detail = "Tệp vượt quá dung lượng cho phép."
+    default_code = "payload_too_large"
+
+
+class UnsupportedFileType(APIException):
+    status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+    default_detail = "Định dạng tệp không được hỗ trợ."
+    default_code = "unsupported_media_type"
+
+
 def api_exception_handler(exc, context):
+    """Mọi lỗi đều có dạng {"message", "code"[, "errors"]} với mã HTTP theo sheet 'Quy ước'."""
     response = exception_handler(exc, context)
     if response is None:
         return None
@@ -32,7 +45,7 @@ def api_exception_handler(exc, context):
         errors = response.data
         if not isinstance(errors, dict):
             errors = {"non_field_errors": errors}
-        response.data = {"message": "Dữ liệu không hợp lệ.", "errors": errors}
+        response.data = {"message": "Dữ liệu không hợp lệ.", "code": "VALIDATION_ERROR", "errors": errors}
         response.status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
         return response
 
@@ -44,5 +57,11 @@ def api_exception_handler(exc, context):
         code = {404: "not_found", 403: "permission_denied"}.get(response.status_code, "error")
 
     detail = getattr(exc, "detail", None)
-    response.data = {"message": MESSAGES.get(code) or (str(detail) if detail else "Lỗi."), "code": code.upper()}
+    default_detail = getattr(exc, "default_detail", None)
+    # Giữ thông báo cụ thể do view đặt; chỉ dùng câu chuẩn khi là thông báo mặc định của DRF.
+    if detail and str(detail) != str(default_detail):
+        message = str(detail)
+    else:
+        message = MESSAGES.get(code) or (str(detail) if detail else "Lỗi.")
+    response.data = {"message": message, "code": code.upper()}
     return response

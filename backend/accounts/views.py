@@ -1,41 +1,25 @@
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from cases.audit import log
+from cases.models import AuditLog
+from config.pagination import paginate
 
 from .models import User
 from .permissions import IsAdminUserRole
 from .serializers import (
+    ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
-    UserSerializer,
     UserCreateSerializer,
+    UserSerializer,
     UserUpdateSerializer,
-    ChangePasswordSerializer
 )
-
-try:
-    from cases.models import AuditLog
-except ImportError:
-    AuditLog = None
-
-
-def _parse_int(value, default, minimum=1, maximum=100):
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(parsed, maximum))
-
-
-def _write_audit(user, action: str):
-    if not AuditLog:
-        return
-    AuditLog.objects.create(
-        user=user if getattr(user, 'is_authenticated', False) else None,
-        action=action[:255],
-    )
 
 
 # =============================================================================
@@ -43,276 +27,215 @@ def _write_audit(user, action: str):
 # =============================================================================
 
 class LoginView(TokenObtainPairView):
-    """
-    STT 1: POST /api/v1/auth/login
-    Đăng nhập bằng email/mật khẩu, trả token JWT và thông tin vai trò.
-    """
+    """STT 1: POST /api/v1/auth/login. 401 sai thông tin, 403 tài khoản bị khóa, 422 thiếu dữ liệu."""
     serializer_class = CustomTokenObtainPairSerializer
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        identity = str(request.data.get("email") or request.data.get("username") or "")[:100]
+        try:
+            serializer.is_valid(raise_exception=True)
+        except (AuthenticationFailed, PermissionDenied):
+            log(None, f"auth.login_failed identity={identity}")
+            raise
+        data = serializer.validated_data
+        user = User.objects.get(pk=data["user"]["id"])
+        User.objects.filter(pk=user.pk).update(last_login=timezone.now())
+        log(user, "auth.login")
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class LogoutView(APIView):
-    """
-    STT 2: POST /api/v1/auth/logout
-    Hủy phiên làm việc hiện tại (hỗ trợ JWT Blacklist trên server).
-    """
+    """STT 2: POST /api/v1/auth/logout. Gửi kèm `refresh` để vô hiệu hóa refresh token (blacklist)."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        try:
-            refresh_token = request.data.get('refresh')
-            if refresh_token:
-                token = RefreshToken(refresh_token)
-                token.blacklist()
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except Exception:
-            return Response(status=status.HTTP_204_NO_CONTENT)
+        refresh_token = request.data.get("refresh")
+        if refresh_token:
+            try:
+                RefreshToken(refresh_token).blacklist()
+            except Exception:  # token sai/hết hạn: coi như phiên đã kết thúc
+                pass
+        log(request.user, "auth.logout")
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ChangePasswordView(APIView):
-    """
-    STT 3: POST /api/v1/auth/change-password
-    Đổi mật khẩu sau khi xác nhận mật khẩu hiện tại.
-    """
+    """STT 3: POST /api/v1/auth/change-password. 422 nếu mật khẩu hiện tại sai hoặc xác nhận không khớp."""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        req_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-        if 'new_password_confirmation' not in req_data:
-            alt_confirm = req_data.get('confirm_password') or req_data.get('new_password_confirm')
-            if alt_confirm:
-                req_data['new_password_confirmation'] = alt_confirm
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        if "new_password_confirmation" not in data:
+            alt = data.get("confirm_password") or data.get("new_password_confirm")
+            if alt:
+                data["new_password_confirmation"] = alt
 
-        serializer = ChangePasswordSerializer(data=req_data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer = ChangePasswordSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
 
         user = request.user
-        current_password = serializer.validated_data['current_password']
-        new_password = serializer.validated_data['new_password']
+        if not user.check_password(serializer.validated_data["current_password"]):
+            raise ValidationError({"current_password": ["Mật khẩu hiện tại không chính xác."]})
 
-        if not user.check_password(current_password):
-            return Response(
-                {'current_password': ['Mật khẩu hiện tại không chính xác.']},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        user.set_password(new_password)
+        user.set_password(serializer.validated_data["new_password"])
         user.save()
-        _write_audit(user, f"Đổi mật khẩu tài khoản: {user.email}")
-        return Response({'message': 'Đổi mật khẩu thành công!'}, status=status.HTTP_200_OK)
+        log(user, "auth.change_password")
+        return Response({"message": "Đổi mật khẩu thành công!"}, status=status.HTTP_200_OK)
 
 
 class CurrentUserView(APIView):
-    """
-    STT 4: GET /api/v1/auth/me
-    Lấy thông tin và vai trò người dùng hiện tại (phân quyền UI).
-    Hỗ trợ PATCH /api/v1/auth/me để cập nhật thông tin cá nhân.
-    """
+    """STT 4: GET /api/v1/auth/me. PATCH chỉ cho sửa tên/SĐT, không cho tự đổi role hay trạng thái."""
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSerializer(request.user)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        return Response(UserSerializer(request.user).data)
 
     def patch(self, request):
-        serializer = UserSerializer(request.user, data=request.data, partial=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        allowed = {k: v for k, v in request.data.items() if k in ("first_name", "last_name", "phone")}
+        serializer = UserSerializer(request.user, data=allowed, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        log(request.user, "auth.update_profile")
+        return Response(serializer.data)
 
 
 # =============================================================================
 # MODULE 2: QUẢN TRỊ HỆ THỐNG (STT 5 - 10)
 # =============================================================================
 
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "1", "yes"):
+        return True
+    if isinstance(value, str) and value.strip().lower() in ("false", "0", "no"):
+        return False
+    raise ValidationError({"is_active": ["Phải là true hoặc false."]})
+
+
+def _revoke_refresh_tokens(user):
+    """Vô hiệu hóa mọi refresh token của user (access token còn hiệu lực tới khi hết hạn, mặc định 60 phút)."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
 class AdminUserListCreateView(generics.ListCreateAPIView):
-    """
-    STT 5: GET /api/v1/admin/users - Danh sách tài khoản (tìm kiếm, lọc role/trạng thái, phân trang)
-    STT 6: POST /api/v1/admin/users - Tạo tài khoản mới và thiết lập vai trò ban đầu
-    """
+    """STT 5: GET /admin/users | STT 6: POST /admin/users"""
     permission_classes = [IsAdminUserRole]
-    queryset = User.objects.all().order_by('-date_joined')
+    queryset = User.objects.all().order_by("-date_joined")
 
     def get_serializer_class(self):
-        if self.request.method == 'POST':
-            return UserCreateSerializer
-        return UserSerializer
+        return UserCreateSerializer if self.request.method == "POST" else UserSerializer
 
     def get_queryset(self):
         qs = super().get_queryset()
-        query = self.request.query_params.get('q', '').strip()
-        role = self.request.query_params.get('role', '').strip()
-        is_active = self.request.query_params.get('is_active')
-
+        params = self.request.query_params
+        query = params.get("q", "").strip()
+        role = params.get("role", "").strip()
+        is_active = params.get("is_active")
         if query:
             qs = qs.filter(
-                Q(username__icontains=query) |
-                Q(email__icontains=query) |
-                Q(first_name__icontains=query) |
-                Q(last_name__icontains=query) |
-                Q(phone__icontains=query)
+                Q(username__icontains=query) | Q(email__icontains=query) | Q(first_name__icontains=query)
+                | Q(last_name__icontains=query) | Q(phone__icontains=query)
             )
-
         if role:
             qs = qs.filter(role=role)
-
-        if is_active is not None and is_active != '':
-            active_bool = is_active.lower() in ['true', '1', 'yes']
-            qs = qs.filter(is_active=active_bool)
-
+        if is_active not in (None, ""):
+            qs = qs.filter(is_active=_parse_bool(is_active))
         return qs
 
     def list(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(self.get_queryset())
-
-        per_page = _parse_int(
-            request.query_params.get('per_page') or request.query_params.get('page_size'),
-            default=10,
-        )
-        self.paginator.page_size = per_page
-
-        page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            return Response({
-                'count': self.paginator.page.paginator.count,
-                'data': serializer.data,
-                'meta': {
-                    'page': self.paginator.page.number,
-                    'per_page': per_page,
-                    'total': self.paginator.page.paginator.count,
-                    'total_pages': self.paginator.page.paginator.num_pages
-                }
-            })
-
-        serializer = self.get_serializer(queryset, many=True)
-        return Response({
-            'count': queryset.count(),
-            'data': serializer.data,
-            'meta': {'page': 1, 'per_page': queryset.count(), 'total': queryset.count(), 'total_pages': 1}
-        })
+        return paginate(request, self.get_queryset(), lambda items: UserSerializer(items, many=True).data)
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        _write_audit(request.user, f"Tạo tài khoản mới: {user.email} ({user.role})")
+        log(request.user, f"user.create user={user.id} role={user.role}")
         return Response(UserSerializer(user).data, status=status.HTTP_201_CREATED)
 
 
 class AdminUserDetailView(generics.RetrieveUpdateAPIView):
-    """
-    STT 7: GET /api/v1/admin/users/{id} - Chi tiết một tài khoản
-    STT 8: PUT /api/v1/admin/users/{id} - Cập nhật thông tin và vai trò tài khoản
-    """
+    """STT 7: GET /admin/users/{id} | STT 8: PUT|PATCH /admin/users/{id} (name, email, role, phone, password tùy chọn)"""
     permission_classes = [IsAdminUserRole]
     queryset = User.objects.all()
 
     def get_serializer_class(self):
-        if self.request.method in ['PUT', 'PATCH']:
-            return UserUpdateSerializer
-        return UserSerializer
+        return UserUpdateSerializer if self.request.method in ("PUT", "PATCH") else UserSerializer
 
     def update(self, request, *args, **kwargs):
-        partial = kwargs.pop('partial', False) or request.method == 'PATCH'
+        partial = kwargs.pop("partial", False) or request.method == "PATCH"
         instance = self.get_object()
+        old_role = instance.role
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
+        if instance.id == request.user.id and serializer.validated_data.get("role", old_role) != old_role:
+            raise ValidationError({"role": ["Không thể tự đổi vai trò của chính mình."]})
+        password_changed = bool(serializer.validated_data.get("password"))
         self.perform_update(serializer)
-        _write_audit(request.user, f"Cập nhật tài khoản: {instance.email} ({instance.role})")
-        return Response(UserSerializer(instance).data, status=status.HTTP_200_OK)
+        if password_changed and instance.id != request.user.id:
+            _revoke_refresh_tokens(instance)  # đăng xuất các phiên cũ của người bị đổi mật khẩu
+        log(request.user, f"user.update user={instance.id}" + (" password_changed" if password_changed else ""))
+        return Response(UserSerializer(instance).data)
 
 
 class AdminUserStatusView(APIView):
-    """
-    STT 9: PATCH /api/v1/admin/users/{id}/status
-    Khóa/mở khóa tài khoản (Active/Inactive).
-    """
+    """STT 9: PATCH /admin/users/{id}/status. Nhận `is_active` (bool); bỏ trống thì đảo trạng thái."""
     permission_classes = [IsAdminUserRole]
 
     def patch(self, request, pk=None):
         try:
             user = User.objects.get(pk=pk)
         except User.DoesNotExist:
-            return Response({'error': 'Không tìm thấy tài khoản người dùng.'}, status=status.HTTP_404_NOT_FOUND)
+            raise NotFound("Không tìm thấy tài khoản người dùng.")
 
-        if user.id == request.user.id:
-            return Response(
-                {'error': 'Không thể tự khóa tài khoản của chính mình để tránh mất quyền quản trị.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        raw = request.data.get("is_active")
+        new_value = (not user.is_active) if raw is None else _parse_bool(raw)
+        if user.id == request.user.id and not new_value:
+            raise ValidationError({"is_active": ["Không thể tự khóa tài khoản của chính mình."]})
 
-        is_active = request.data.get('is_active')
-        if is_active is None:
-            user.is_active = not user.is_active
-        else:
-            user.is_active = bool(is_active)
-
-        user.save()
-        verb = "Mở khóa" if user.is_active else "Khóa"
-        _write_audit(request.user, f"{verb} tài khoản: {user.email}")
-        return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
+        user.is_active = new_value
+        user.save(update_fields=["is_active"])
+        log(request.user, f"user.status user={user.id} is_active={new_value}")
+        return Response(UserSerializer(user).data)
 
 
 class AdminAuditLogView(APIView):
-    """
-    STT 10: GET /api/v1/admin/audit-logs
-    Nhật ký hoạt động hệ thống (lọc theo thời gian, loại sự kiện, user).
-    """
+    """STT 10: GET /admin/audit-logs?from&to&user_id&action&page&per_page"""
     permission_classes = [IsAdminUserRole]
 
     def get(self, request):
-        if not AuditLog:
-            return Response({'count': 0, 'data': [], 'meta': {'page': 1, 'per_page': 10, 'total': 0, 'total_pages': 1}})
+        from django.utils.dateparse import parse_date, parse_datetime
 
-        qs = AuditLog.objects.select_related('user').order_by('-created_at')
+        params = request.query_params
+        qs = AuditLog.objects.select_related("user").order_by("-created_at", "-id")
+        if params.get("user_id"):
+            if not params["user_id"].isdigit():
+                raise ValidationError({"user_id": ["Phải là số nguyên."]})
+            qs = qs.filter(user_id=int(params["user_id"]))
+        if params.get("action"):
+            qs = qs.filter(action__icontains=params["action"])
+        for key, lookup in (("from", "created_at__gte"), ("to", "created_at__lte")):
+            raw = params.get(key)
+            if raw:
+                value = parse_datetime(raw) or parse_date(raw)
+                if value is None:
+                    raise ValidationError({key: ["Định dạng ngày không hợp lệ (YYYY-MM-DD hoặc ISO 8601)."]})
+                qs = qs.filter(**{lookup: value})
 
-        user_id = request.query_params.get('user_id')
-        action = request.query_params.get('action')
-        from_date = request.query_params.get('from')
-        to_date = request.query_params.get('to')
+        def serialize(items):
+            return [
+                {
+                    "id": log_row.id,
+                    "created_at": log_row.created_at.isoformat(),
+                    "user_id": log_row.user_id,
+                    "user_name": log_row.user.full_name if log_row.user else "Hệ thống",
+                    "action": log_row.action,
+                }
+                for log_row in items
+            ]
 
-        if user_id:
-            qs = qs.filter(user_id=user_id)
-        if action:
-            qs = qs.filter(action__icontains=action)
-        if from_date:
-            qs = qs.filter(created_at__gte=from_date)
-        if to_date:
-            qs = qs.filter(created_at__lte=to_date)
-
-        page = _parse_int(request.query_params.get('page'), default=1, minimum=1, maximum=10000)
-        per_page = _parse_int(
-            request.query_params.get('per_page') or request.query_params.get('page_size'),
-            default=15,
-            minimum=1,
-            maximum=100,
-        )
-
-        total_count = qs.count()
-        total_pages = max(1, (total_count + per_page - 1) // per_page)
-        start = (page - 1) * per_page
-        end = start + per_page
-        logs = qs[start:end]
-
-        data = []
-        for l in logs:
-            data.append({
-                'id': l.id,
-                'created_at': l.created_at.isoformat(),
-                'user_id': l.user_id,
-                'user_name': l.user.full_name if l.user else 'Hệ thống',
-                'action': l.action,
-            })
-
-        return Response({
-            'count': total_count,
-            'data': data,
-            'meta': {
-                'page': page,
-                'per_page': per_page,
-                'total': total_count,
-                'total_pages': total_pages,
-            }
-        }, status=status.HTTP_200_OK)
+        return paginate(request, qs, serialize, default_per_page=15)

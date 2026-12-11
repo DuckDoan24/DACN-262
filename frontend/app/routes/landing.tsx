@@ -110,18 +110,6 @@ export default function LandingRoute() {
             <span className="text-sm font-bold tracking-tight text-white">FISH Diagnostic</span>
           </Link>
 
-          <nav className="hidden items-center gap-8 text-xs font-medium text-slate-400 md:flex">
-            <a href="#features" className="transition-colors hover:text-white">
-              Tính năng
-            </a>
-            <a href="#solutions" className="transition-colors hover:text-white">
-              Giải pháp
-            </a>
-            <a href="#contact" className="transition-colors hover:text-white">
-              Liên hệ
-            </a>
-          </nav>
-
           <div className="flex items-center gap-3">
             <Link
               to="/login"

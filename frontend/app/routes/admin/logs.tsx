@@ -35,13 +35,22 @@ export default function LogsRoute() {
   const [range, setRange] = useState<Range>("all");
   const [page, setPage] = useState(1);
   const debouncedQ = useDebouncedValue(q.trim());
+  const [userId, setUserId] = useState("");
+
+  // Danh sách tài khoản cho bộ lọc "theo tài khoản cụ thể" (UC Theo dõi hoạt động, bước 3)
+  const usersQuery = useQuery({
+    queryKey: ["admin", "users", "log-filter"],
+    queryFn: () => adminApi.listUsers({ per_page: 100 }),
+    staleTime: 60_000,
+  });
 
   // STT 10: lọc theo từ khóa hành động + khoảng thời gian, phân trang phía server
   const logs = useQuery({
-    queryKey: ["admin", "audit-logs", { q: debouncedQ, range, page }],
+    queryKey: ["admin", "audit-logs", { q: debouncedQ, range, userId, page }],
     queryFn: () =>
       adminApi.listAuditLogs({
         action: debouncedQ,
+        user_id: userId ? Number(userId) : undefined,
         from: rangeStart(range),
         page,
         per_page: PER_PAGE,
@@ -89,6 +98,7 @@ export default function LogsRoute() {
             onClick={() => {
               setQ("");
               setRange("all");
+              setUserId("");
               setPage(1);
             }}
             className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2.5 text-xs font-semibold hover:bg-white/5"
@@ -101,12 +111,12 @@ export default function LogsRoute() {
             onClick={handleExportCsv}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold shadow-[0_0_20px_rgba(37,99,235,0.4)] hover:bg-blue-500 disabled:opacity-50"
           >
-            <IconDownload size={12} /> Xuất file CSV
+            <IconDownload size={12} /> Xuất trang hiện tại (CSV)
           </button>
         </div>
       </div>
 
-      <div className={`${card} mt-8 grid gap-4 p-4 md:grid-cols-[1fr_190px]`}>
+      <div className={`${card} mt-8 grid gap-4 p-4 md:grid-cols-[1fr_220px_190px]`}>
         <label className="block">
           <div className="mb-2 text-[10px] tracking-[0.15em] text-slate-500">TỪ KHÓA</div>
           <div className="relative">
@@ -124,6 +134,24 @@ export default function LogsRoute() {
               className={`${field} w-full pl-9 placeholder:text-slate-500`}
             />
           </div>
+        </label>
+        <label className="block">
+          <div className="mb-2 text-[10px] tracking-[0.15em] text-slate-500">TÀI KHOẢN</div>
+          <select
+            value={userId}
+            onChange={(e) => {
+              setUserId(e.target.value);
+              setPage(1);
+            }}
+            className={`${field} w-full bg-[#0f1829]`}
+          >
+            <option value="">Tất cả tài khoản</option>
+            {(usersQuery.data?.data ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} ({u.email})
+              </option>
+            ))}
+          </select>
         </label>
         <label className="block">
           <div className="mb-2 text-[10px] tracking-[0.15em] text-slate-500">THỜI GIAN</div>

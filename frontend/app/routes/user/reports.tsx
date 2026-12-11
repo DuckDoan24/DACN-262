@@ -34,7 +34,8 @@ export default function ReportsRoute() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedCaseId, setSelectedCaseId] = useState<string>("");
-  const [conclusion, setConclusion] = useState("HER2 Dương tính (Amplified)");
+  // Không điền sẵn kết luận: chuyên gia phải tự nhập (hệ hỗ trợ quyết định, không thay thế người).
+  const [conclusion, setConclusion] = useState("");
   const [createError, setCreateError] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -48,6 +49,10 @@ export default function ReportsRoute() {
   async function handlePreviewPdf() {
     const targetId = Number(selectedCaseId || cases[0]?.id);
     if (!targetId) return;
+    if (!conclusion.trim()) {
+      setCreateError("Vui lòng nhập kết luận chẩn đoán trước khi xem trước.");
+      return;
+    }
     setCreateError("");
     setPreviewLoading(true);
     try {
@@ -63,7 +68,8 @@ export default function ReportsRoute() {
 
   const casesQuery = useQuery({
     queryKey: ["cases"],
-    queryFn: () => casesApi.listCases(),
+    // Lấy tối đa 100 ca gần nhất. Nên bổ sung API GET /reports (toàn hệ thống) để bỏ N+1 request bên dưới.
+    queryFn: async () => (await casesApi.listCases({ per_page: 100, ordering: "-created_at" })).data,
   });
 
   const cases: CaseItem[] = casesQuery.data ?? [];
@@ -77,7 +83,7 @@ export default function ReportsRoute() {
           const list = await reportsApi.listByCase(c.id);
           return list.map((r) => ({
             ...r,
-            caseCode: c.case_code || c.name,
+            caseCode: c.name,
             patientDesc: c.description || "Chưa có mô tả",
             testType: c.test_type || "FISH",
           }));
@@ -96,11 +102,13 @@ export default function ReportsRoute() {
       void queryClient.invalidateQueries({ queryKey: ["all-reports"] });
       setCreateOpen(false);
       setCreateError("");
+      setConclusion("");
     },
     onError: (err) => setCreateError(errorMessage(err)),
   });
 
   const allReports: EnrichedReport[] = reportsQuery.data ?? [];
+  const selectedCase = cases.find((c) => c.id === Number(selectedCaseId || cases[0]?.id));
   const completedCount = allReports.filter((r) => !r.is_draft).length;
   const draftCount = allReports.filter((r) => r.is_draft).length;
 
@@ -112,9 +120,7 @@ export default function ReportsRoute() {
     .filter((r) => {
       if (!q.trim()) return true;
       const needle = q.trim().toLowerCase();
-      if (!isDoctor) return <Navigate to="/cases" replace />;
-
-  return (
+      return (
         r.caseCode.toLowerCase().includes(needle) ||
         r.patientDesc.toLowerCase().includes(needle)
       );
@@ -220,7 +226,7 @@ export default function ReportsRoute() {
       </div>
 
       {/* Report Cards */}
-      {casesQuery.isPending || reportsQuery.isPending ? (
+      {casesQuery.isPending || (cases.length > 0 && reportsQuery.isPending) ? (
         <div className={`${card} mt-6 p-12 text-center text-xs text-slate-500`}>
           Đang tải danh sách báo cáo...
         </div>
@@ -232,9 +238,7 @@ export default function ReportsRoute() {
         <div className="mt-6 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((r) => {
             const done = !r.is_draft;
-            if (!isDoctor) return <Navigate to="/cases" replace />;
-
-  return (
+            return (
               <div
                 key={r.id}
                 className={`${card} flex flex-col justify-between p-5 transition-colors hover:border-cyan-500/30`}
@@ -326,20 +330,27 @@ export default function ReportsRoute() {
               >
                 {cases.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.case_code || c.name} — {c.description || c.test_type}
+                    {c.name} — {c.description || c.test_type}
                   </option>
                 ))}
               </select>
             </label>
             <label className="block text-xs font-semibold text-slate-300">
               Kết luận chẩn đoán
-              <input
+              <textarea
                 required
+                rows={3}
                 value={conclusion}
+                placeholder="Nhập nhận xét / kết luận chẩn đoán…"
                 onChange={(e) => setConclusion(e.target.value)}
-                className="mt-1.5 h-10 w-full rounded-lg border border-white/10 bg-[#08101d] px-3 text-sm text-white outline-none focus:border-cyan-500"
+                className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#08101d] px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-500"
               />
             </label>
+            {selectedCase && !selectedCase.is_locked && (
+              <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                Ca này chưa được khóa phê duyệt: báo cáo sẽ có watermark “BẢN NHÁP / DRAFT”.
+              </p>
+            )}
             {previewUrl && (
               <div className="overflow-hidden rounded-xl border border-white/10 bg-black">
                 <iframe

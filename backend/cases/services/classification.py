@@ -65,3 +65,32 @@ def persist_classification(case: Case) -> dict:
             changed.append(cell)
     Cell.objects.bulk_update(changed, ["classification"])
     return build_summary(case)
+
+
+def build_image_summary(image) -> dict:
+    """Thống kê sơ bộ của một ảnh (STT 23), tính trực tiếp từ CSDL nên phản ánh cả các chỉnh sửa."""
+    rule = get_rule(image.case)
+    all_cells = Cell.objects.filter(image=image)
+    total = all_cells.count()
+    valid = all_cells.filter(is_excluded=False).annotate(
+        channel_spots=Count("spots", filter=Q(spots__color=rule.channel))
+    )
+    counts = list(valid.values_list("channel_spots", flat=True))
+    kinds = Counter(classify_count(n, rule) for n in counts)
+    by_color = {c: 0 for c in ("green", "red")}
+    for color, n in image.spots.filter(cell__is_excluded=False).values_list("color").annotate(n=Count("id")):
+        by_color[color] = n
+    return {
+        "image_id": image.id,
+        "image_status": image.status,
+        "total_cells": total,
+        "valid_cells": len(counts),
+        "excluded_cells": total - len(counts),
+        "normal_cells": kinds.get(NORMAL, 0),
+        "abnormal_cells": kinds.get(ABNORMAL, 0),
+        "unclassified_cells": kinds.get(None, 0),
+        "total_spots": sum(by_color.values()),
+        "spots_by_color": by_color,
+        "spot_distribution": [{"spots_per_cell": n, "cell_count": c} for n, c in sorted(Counter(counts).items())],
+        "rules": rule_to_dict(rule),
+    }

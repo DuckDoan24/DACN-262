@@ -17,9 +17,7 @@ import { authApi, getAccessToken, getSessionUser } from "@/lib/api";
 import { initials } from "@/lib/format";
 
 const NAV = [
-  { to: "/monitoring", label: "Giám sát hệ thống", icon: IconLayoutDashboard },
   { to: "/users", label: "Quản lý người dùng", icon: IconUsers },
-  { to: "/ai-config", label: "Cấu hình AI", icon: IconSparkles },
   { to: "/logs", label: "Nhật ký", icon: IconListDetails },
 ];
 
@@ -90,13 +88,6 @@ export default function AdminShell() {
               {label}
             </NavLink>
           ))}
-          <Link
-            to="/"
-            className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
-          >
-            <IconArrowLeft size={15} />
-            Về Landing Page
-          </Link>
         </nav>
         <div className="mt-auto hidden border-t border-white/5 p-5 md:block">
           <div className="flex items-center gap-3">
@@ -138,68 +129,5 @@ export default function AdminShell() {
   );
 }
 
-/** Các số trang cần hiển thị: luôn có trang đầu, cuối, trang hiện tại và hai trang kề. */
-function pageWindow(page: number, total: number): (number | "gap-left" | "gap-right")[] {
-  const wanted = [1, page - 1, page, page + 1, total]
-    .filter((p) => p >= 1 && p <= total)
-    .filter((p, i, arr) => arr.indexOf(p) === i)
-    .sort((a, b) => a - b);
-  const out: (number | "gap-left" | "gap-right")[] = [];
-  wanted.forEach((p, i) => {
-    if (i > 0 && p - wanted[i - 1] > 1) out.push(i === 1 ? "gap-left" : "gap-right");
-    out.push(p);
-  });
-  return out;
-}
-
-export function Pagination({
-  page,
-  totalPages,
-  onChange,
-}: {
-  page: number;
-  totalPages: number;
-  onChange: (page: number) => void;
-}) {
-  const btn =
-    "flex h-7 min-w-7 items-center justify-center rounded-md border border-white/10 px-2 text-xs text-slate-400 enabled:hover:text-white disabled:opacity-40";
-  return (
-    <div className="flex items-center gap-1.5">
-      <button
-        type="button"
-        className={btn}
-        disabled={page <= 1}
-        onClick={() => onChange(page - 1)}
-        aria-label="Trang trước"
-      >
-        ‹
-      </button>
-      {pageWindow(page, totalPages).map((p) =>
-        typeof p === "string" ? (
-          <span key={p} className="px-1 text-xs text-slate-500">
-            ...
-          </span>
-        ) : (
-          <button
-            key={p}
-            type="button"
-            onClick={() => onChange(p)}
-            aria-current={p === page ? "page" : undefined}
-            className={`${btn} ${p === page ? "border-blue-600 bg-blue-600 text-white" : ""}`}
-          >
-            {p}
-          </button>
-        ),
-      )}
-      <button
-        type="button"
-        className={btn}
-        disabled={page >= totalPages}
-        onClick={() => onChange(page + 1)}
-        aria-label="Trang sau"
-      >
-        ›
-      </button>
-    </div>
-  );
-}
+// Giữ export cũ để các trang Admin không phải đổi import.
+export { Pagination } from "@/components/ui/pagination";

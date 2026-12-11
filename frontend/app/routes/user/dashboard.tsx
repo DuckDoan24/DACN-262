@@ -3,7 +3,6 @@ import {
   IconBell,
   IconFileText,
   IconPlus,
-  IconSettings,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -44,17 +43,34 @@ export default function DashboardRoute() {
   const navigate = useNavigate();
   const user = getSessionUser();
   const isTechnician = user?.role === "KTV";
-  const displayName = user?.name || "Bác sĩ Minh Anh";
+  const displayName = user?.name || "bạn";
   const [uploadOpen, setUploadOpen] = useState(false);
 
+  // Danh sách ca gần đây để hiển thị bảng chờ xử lý
   const casesQuery = useQuery({
-    queryKey: ["cases"],
-    queryFn: () => casesApi.listCases(),
+    queryKey: ["cases", "dashboard-recent"],
+    queryFn: () => casesApi.listCases({ per_page: 50, ordering: "-created_at" }),
   });
 
-  const cases: CaseItem[] = casesQuery.data ?? [];
+  // Số liệu thống kê lấy từ meta.total (đúng cả khi có hơn 1 trang dữ liệu)
+  const countsQuery = useQuery({
+    queryKey: ["cases", "dashboard-counts"],
+    queryFn: async () => {
+      const count = async (status?: CaseStatus) =>
+        (await casesApi.listCases({ status, per_page: 1 })).meta.total;
+      const [all, pending, completed] = await Promise.all([
+        count(),
+        count("pending"),
+        count("completed"),
+      ]);
+      return { all, waiting: pending, done: completed };
+    },
+  });
+
+  const cases: CaseItem[] = casesQuery.data?.data ?? [];
   const pendingCases = cases.filter((c) => c.status === "pending" || c.status === "analyzing");
-  const completedCount = cases.filter((c) => c.status === "completed" || c.status === "locked").length;
+  const counts = countsQuery.data;
+  const waitingCount = counts?.waiting ?? pendingCases.length;
   const latestCaseId = cases[0]?.id;
 
   return (
@@ -68,7 +84,7 @@ export default function DashboardRoute() {
             Xin chào, {displayName}! 👋
           </h1>
           <p className="mt-2 text-sm text-slate-400">
-            Hôm nay là {formatDate(new Date())}. Hệ thống đang có {pendingCases.length} ca FISH chờ
+            Hôm nay là {formatDate(new Date())}. Hệ thống đang có {waitingCount} ca FISH chờ
             kiểm tra và xác nhận.
           </p>
         </div>
@@ -81,13 +97,16 @@ export default function DashboardRoute() {
           >
             <IconBell size={17} />
           </Link>
-          <Link
-            to="/reports"
-            aria-label="Báo cáo"
-            className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-[#0c1526] text-slate-400 hover:border-cyan-500/40 hover:text-white"
-          >
-            <IconSettings size={17} />
-          </Link>
+          {!isTechnician && (
+            <Link
+              to="/reports"
+              aria-label="Báo cáo"
+              title="Kho báo cáo"
+              className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-[#0c1526] text-slate-400 hover:border-cyan-500/40 hover:text-white"
+            >
+              <IconFileText size={17} />
+            </Link>
+          )}
         </div>
       </div>
 
@@ -123,16 +142,19 @@ export default function DashboardRoute() {
           <div className="mt-1 text-xs text-slate-400">Tiếp tục công việc đang dở</div>
         </Link>
 
-        <Link
-          to="/reports"
-          className={`${card} relative overflow-hidden p-5 transition-colors hover:border-emerald-500/40 hover:bg-[#101c33]`}
-        >
-          <div className="flex size-9 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
-            <IconFileText size={18} />
-          </div>
-          <div className="mt-5 text-sm font-bold text-white">Kho Báo cáo</div>
-          <div className="mt-1 text-xs text-slate-400">Xem các báo cáo đã xuất</div>
-        </Link>
+        {/* Kho báo cáo chỉ dành cho Chuyên gia y tế (UC Xuất báo cáo PDF) */}
+        {!isTechnician && (
+          <Link
+            to="/reports"
+            className={`${card} relative overflow-hidden p-5 transition-colors hover:border-emerald-500/40 hover:bg-[#101c33]`}
+          >
+            <div className="flex size-9 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+              <IconFileText size={18} />
+            </div>
+            <div className="mt-5 text-sm font-bold text-white">Kho Báo cáo</div>
+            <div className="mt-1 text-xs text-slate-400">Xem các báo cáo đã xuất</div>
+          </Link>
+        )}
       </div>
 
       {/* Thống kê cá nhân */}
@@ -147,7 +169,7 @@ export default function DashboardRoute() {
         <div className={`${card} p-5`}>
           <div className="text-xs text-slate-400">Ca đã hoàn thành / khóa</div>
           <div className="mt-3 text-3xl font-bold text-white">
-            {casesQuery.isPending ? "—" : completedCount}
+            {counts ? counts.done : "—"}
           </div>
           <div className="mt-3 text-xs text-emerald-400">Đồng bộ từ máy chủ</div>
         </div>
@@ -155,15 +177,15 @@ export default function DashboardRoute() {
         <div className={`${card} p-5`}>
           <div className="text-xs text-slate-400">Ca đang chờ xử lý</div>
           <div className="mt-3 text-3xl font-bold text-white">
-            {casesQuery.isPending ? "—" : pendingCases.length}
+            {counts ? counts.waiting : "—"}
           </div>
-          <div className="mt-3 text-xs text-amber-400">Cần xử lý trong hôm nay</div>
+          <div className="mt-3 text-xs text-amber-400">Cần xử lý</div>
         </div>
 
         <div className={`${card} p-5`}>
           <div className="text-xs text-slate-400">Tổng số hồ sơ trên hệ thống</div>
           <div className="mt-3 text-3xl font-bold text-white">
-            {casesQuery.isPending ? "—" : cases.length}
+            {counts ? counts.all : "—"}
           </div>
           <div className="mt-3 text-xs text-cyan-400">Dữ liệu trực tiếp</div>
         </div>
@@ -172,7 +194,7 @@ export default function DashboardRoute() {
       {/* Danh sách việc cần làm */}
       <div className="mt-8 flex items-center justify-between">
         <h2 className="text-sm font-semibold text-white">Danh sách việc cần làm</h2>
-        <span className="text-xs text-slate-500">{pendingCases.length} ca đang chờ xử lý</span>
+        <span className="text-xs text-slate-500">{waitingCount} ca đang chờ xử lý</span>
       </div>
 
       <div className={`${card} mt-3 overflow-hidden`}>
@@ -212,7 +234,7 @@ export default function DashboardRoute() {
                 return (
                   <tr key={c.id} className="border-b border-white/5 last:border-b-0">
                     <td className="px-6 py-4">
-                      <div className="text-sm font-semibold text-white">{c.case_code || c.name}</div>
+                      <div className="text-sm font-semibold text-white">{c.name}</div>
                       <div className="text-[11px] text-slate-500">
                         {c.description || c.test_type || "Chưa có mô tả"}
                       </div>

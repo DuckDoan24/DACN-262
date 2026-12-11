@@ -5,7 +5,9 @@ from django.conf import settings
 from django.db.models import Q
 from rest_framework import serializers
 
+from .exceptions import PayloadTooLarge, UnsupportedFileType
 from .models import Case, Cell, ClassificationRule, FishImage, Report, Spot
+from .services.anonymize import anonymize_text
 from .services.geometry import points_to_polygon
 
 
@@ -54,9 +56,17 @@ class CaseSerializer(serializers.ModelSerializer):
         return FishImageSerializer(obj.images.all().order_by("id"), many=True).data
 
 
+MAGNIFICATIONS = ["40x", "63x", "100x"]
+
+
 class CaseMetadataSerializer(serializers.ModelSerializer):
+    """POST /cases (FR-07): mã mẫu (name hoặc case_code), test_type và sample_date bắt buộc."""
+
     case_code = serializers.CharField(max_length=150, required=False)
     name = serializers.CharField(max_length=150, required=False)
+    test_type = serializers.CharField(max_length=100)
+    sample_date = serializers.DateField()
+    magnification = serializers.ChoiceField(choices=MAGNIFICATIONS, required=False, allow_null=True)
 
     class Meta:
         model = Case
@@ -65,57 +75,62 @@ class CaseMetadataSerializer(serializers.ModelSerializer):
             "magnification", "stain_type",
         ]
 
+    def validate_description(self, value):
+        return anonymize_text(value)
+
     def validate(self, attrs):
         code = attrs.get("case_code", attrs.get("name"))
-        if code is None and self.instance is None:
-            raise serializers.ValidationError({"case_code": ["Trường này là bắt buộc."]})
-        if code is not None:
-            duplicate = Case.objects.filter(Q(case_code=code) | Q(name=code))
-            if self.instance is not None:
-                duplicate = duplicate.exclude(pk=self.instance.pk)
-            if duplicate.exists():
-                raise serializers.ValidationError({"case_code": ["Mã hồ sơ đã tồn tại."]})
-            attrs["case_code"] = code
-            attrs["name"] = code
-        elif self.instance is not None:
-            attrs["case_code"] = self.instance.case_code or self.instance.name
-            attrs["name"] = attrs["case_code"]
+        if code is None:
+            raise serializers.ValidationError({"name": ["Mã mẫu là bắt buộc."]})
+        if Case.objects.filter(Q(case_code=code) | Q(name=code)).exists():
+            raise serializers.ValidationError({"case_code": ["Mã hồ sơ đã tồn tại."]})
+        attrs["case_code"] = code
+        attrs["name"] = code
         return attrs
 
-    def create(self, validated_data):
-        code = validated_data.get("case_code") or validated_data.get("name")
-        validated_data["case_code"] = code
-        validated_data["name"] = code
-        return super().create(validated_data)
+
+class CaseUpdateSerializer(serializers.ModelSerializer):
+    """PATCH /cases/{id} (FR-08): metadata mẫu; không cho đổi mã mẫu, trạng thái hay cờ khóa."""
+
+    magnification = serializers.ChoiceField(choices=MAGNIFICATIONS, required=False, allow_null=True)
+
+    class Meta:
+        model = Case
+        fields = ["description", "magnification", "stain_type", "expected_result", "test_type", "sample_date"]
+
+    def validate_description(self, value):
+        return anonymize_text(value)
+
+    def validate_expected_result(self, value):
+        return anonymize_text(value)
 
 
 class FishImageSerializer(serializers.ModelSerializer):
     case_id = serializers.IntegerField(read_only=True)
-    original_file = serializers.FileField(read_only=True)
 
     class Meta:
         model = FishImage
-        fields = [
-            "id", "case_id", "original_file", "image_path", "width", "height", "status", "is_modified",
-            "analysis_result", "uploaded_at", "created_at",
-        ]
+        fields = ["id", "case_id", "width", "height", "status", "is_modified", "uploaded_at", "created_at"]
 
 
 class FishImageUploadSerializer(serializers.Serializer):
-    original_file = serializers.FileField()
+    file = serializers.FileField()
 
-    def validate_original_file(self, value):
-        allowed_extensions = {".png", ".tif", ".tiff"}
-        if Path(value.name).suffix.lower() not in allowed_extensions:
-            raise serializers.ValidationError("Chỉ chấp nhận ảnh .png, .tif hoặc .tiff.")
-        max_size = getattr(settings, "FISH_IMAGE_MAX_SIZE", 20 * 1024 * 1024)
+    def validate_file(self, value):
+        if Path(value.name).suffix.lower() not in {".png", ".tif", ".tiff"}:
+            raise UnsupportedFileType("Chỉ chấp nhận ảnh .png, .tif hoặc .tiff.")
+        max_size = getattr(settings, "FISH_IMAGE_MAX_SIZE", 200 * 1024 * 1024)
         if value.size > max_size:
-            raise serializers.ValidationError(f"Kích thước ảnh vượt quá giới hạn {max_size} byte.")
+            raise PayloadTooLarge(f"Kích thước ảnh vượt quá giới hạn {max_size} byte.")
         return value
 
 
+# PATCH /cases/{id}/status: chỉ còn 'pending'. 'completed' chỉ được đặt khi chuyên gia khóa kết quả (POST /cases/{id}/lock).
 class CaseStatusSerializer(serializers.Serializer):
-    status = serializers.ChoiceField(choices=Case.Status.choices)
+    status = serializers.ChoiceField(
+        choices=[Case.Status.PENDING],
+        error_messages={"invalid_choice": "Chỉ được đặt 'pending'. Trạng thái 'completed' chỉ được đặt khi chuyên gia khóa kết quả (POST /cases/<id>/lock)."},
+    )
 
 
 class AIAnalysisCellSerializer(serializers.Serializer):
@@ -135,6 +150,12 @@ class AIResultsSerializer(serializers.Serializer):
     cells = AIAnalysisCellSerializer(many=True, required=False, default=list)
     spots = AIAnalysisSpotSerializer(many=True, required=False, default=list)
     summary = serializers.DictField(required=False, default=dict)
+
+    def validate(self, attrs):
+        # Phản hồi chỉ có job_id/rỗng không phải kết quả: tránh xóa dữ liệu cũ bằng kết quả rỗng.
+        if "cells" not in self.initial_data and "spots" not in self.initial_data:
+            raise serializers.ValidationError("Phản hồi AI thiếu cells/spots.")
+        return attrs
 
 
 class CellSerializer(serializers.ModelSerializer):
@@ -229,3 +250,6 @@ class ClassificationRuleSerializer(serializers.ModelSerializer):
 
 class ReportCreateSerializer(serializers.Serializer):
     conclusion = serializers.CharField(required=False, allow_blank=True, max_length=5000, default="")
+
+    def validate_conclusion(self, value):
+        return anonymize_text(value)

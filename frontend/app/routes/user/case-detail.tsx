@@ -7,16 +7,30 @@ import {
   IconPlayerPlay,
   IconSparkles,
   IconTrash,
+  IconUpload,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { casesApi, errorMessage, getSessionUser, type ClassificationRule } from "@/lib/api";
+import UploadModal from "@/components/user/UploadModal";
+import {
+  CASE_STATUS_LABEL,
+  casesApi,
+  errorMessage,
+  getSessionUser,
+  IMAGE_STATUS_LABEL,
+  MAGNIFICATIONS,
+  type CaseItem,
+  type CaseStatus,
+  type ClassificationRule,
+} from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/hooks";
 
 const card = "rounded-2xl border border-white/8 bg-[#0c1526]";
+const inputCls =
+  "h-9 w-full rounded-lg border border-white/10 bg-[#08101d] px-2.5 text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-cyan-500/50 disabled:opacity-60";
 
 const PIPELINE_STEPS = [
   "Hồ sơ đã được tạo",
@@ -37,6 +51,11 @@ export default function CaseDetailRoute() {
     queryKey: ["case", caseId],
     queryFn: () => casesApi.getCase(caseId),
     enabled: Number.isFinite(caseId) && caseId > 0,
+    // Pipeline chạy bất đồng bộ (202): tự làm mới 3 giây/lần cho tới khi không còn ảnh "analyzing".
+    refetchInterval: (query) => {
+      const data = query.state.data as CaseItem | undefined;
+      return data?.images.some((img) => img.status === "analyzing") ? 3000 : false;
+    },
   });
 
   const summaryQuery = useQuery({
@@ -47,10 +66,12 @@ export default function CaseDetailRoute() {
 
   const item = caseQuery.data;
   const summary = summaryQuery.data;
-  useDocumentTitle(item ? `Hồ sơ ${item.case_code} - FISH Diagnostic` : "Chi tiết Hồ sơ - FISH Diagnostic");
+  useDocumentTitle(item ? `Hồ sơ ${item.name} - FISH Diagnostic` : "Chi tiết Hồ sơ - FISH Diagnostic");
 
-  const [notes, setNotes] = useState("");
-  const [savedNote, setSavedNote] = useState(false);
+  const [meta, setMeta] = useState({ description: "", magnification: "", stain_type: "" });
+  const [metaMsg, setMetaMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [actionErr, setActionErr] = useState("");
   const [exportScope, setExportScope] = useState<"valid" | "all">("valid");
   const [exportErr, setExportErr] = useState("");
   const [ruleForm, setRuleForm] = useState<ClassificationRule>({
@@ -60,8 +81,16 @@ export default function CaseDetailRoute() {
   });
   const [ruleMsg, setRuleMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
+  function metaFromCase(c: CaseItem) {
+    return {
+      description: c.description ?? "",
+      magnification: c.magnification ?? "",
+      stain_type: c.stain_type ?? "",
+    };
+  }
+
   useEffect(() => {
-    if (item) setNotes(item.description ?? "");
+    if (item) setMeta(metaFromCase(item));
   }, [item]);
 
   useEffect(() => {
@@ -91,30 +120,55 @@ export default function CaseDetailRoute() {
     }
   }
 
-  const saveNotesMutation = useMutation({
-    mutationFn: () => casesApi.updateCase(caseId, { description: notes }),
+  // FR-08: cập nhật metadata mẫu (PATCH /cases/{id})
+  const saveMetaMutation = useMutation({
+    mutationFn: () =>
+      casesApi.updateCase(caseId, {
+        description: meta.description.trim(),
+        magnification: meta.magnification || null,
+        stain_type: meta.stain_type.trim() || null,
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["case", caseId] });
-      setSavedNote(true);
-      window.setTimeout(() => setSavedNote(false), 2000);
+      void queryClient.invalidateQueries({ queryKey: ["cases"] });
+      setMetaMsg({ kind: "ok", text: "Đã lưu thông tin mẫu." });
     },
+    onError: (err) => setMetaMsg({ kind: "err", text: errorMessage(err) }),
+  });
+
+  // FR-10: đổi trạng thái xử lý (PATCH /cases/{id}/status)
+  const statusMutation = useMutation({
+    mutationFn: (status: Exclude<CaseStatus, "locked">) => casesApi.updateCaseStatus(caseId, status),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["case", caseId] });
+      void queryClient.invalidateQueries({ queryKey: ["cases"] });
+    },
+    onError: (err) => setActionErr(errorMessage(err)),
   });
 
   const deleteImageMutation = useMutation({
-    mutationFn: (imgId: number) => casesApi.deleteImage(caseId, imgId),
+    mutationFn: (imgId: number) => casesApi.deleteImage(imgId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["case", caseId] });
       void queryClient.invalidateQueries({ queryKey: ["cases"] });
     },
+    onError: (err) => setActionErr(errorMessage(err)),
   });
 
   const analyzeMutation = useMutation({
-    mutationFn: (imgId: number) => casesApi.analyzeImage(caseId, imgId),
+    mutationFn: (imgId: number) => casesApi.analyzeImage(imgId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["case", caseId] });
       void queryClient.invalidateQueries({ queryKey: ["cases"] });
     },
+    onError: (err) => setActionErr(errorMessage(err)),
   });
+
+  function handleDeleteImage(imgId: number) {
+    if (!window.confirm(`Xóa ảnh #${imgId} khỏi hồ sơ? Kết quả phân tích của ảnh này cũng sẽ bị xóa.`)) return;
+    setActionErr("");
+    deleteImageMutation.mutate(imgId);
+  }
 
   if (caseQuery.isPending) {
     return <div className="mx-auto max-w-[1094px] py-16 text-center text-sm text-slate-400">Đang tải hồ sơ...</div>;
@@ -134,8 +188,14 @@ export default function CaseDetailRoute() {
   }
 
   const hasImage = item.images.length > 0;
+  const analyzing = item.images.some((img) => img.status === "analyzing");
   const analyzed = item.images.some((img) => img.status === "analyzed") || item.status === "completed" || item.status === "locked";
   const completedSteps = analyzed ? 4 : hasImage ? 2 : 1;
+  const metaDirty =
+    meta.description !== (item.description ?? "") ||
+    meta.magnification !== (item.magnification ?? "") ||
+    meta.stain_type !== (item.stain_type ?? "");
+  const canEditMeta = isTechnician && !item.is_locked;
   const progress = Math.round((completedSteps / PIPELINE_STEPS.length) * 100);
 
   return (
@@ -143,16 +203,21 @@ export default function CaseDetailRoute() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold tracking-[0.2em] text-cyan-400">
-            CHI TIẾT HỒ SƠ / {item.case_code || item.name}
+            CHI TIẾT HỒ SƠ / {item.name}
           </div>
           <h1 className="mt-2 text-3xl font-bold text-white md:text-4xl">
-            {item.description || item.case_code}
+            {item.description || item.name}
           </h1>
           <div className="mt-3">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
               <span className="size-1.5 rounded-full bg-cyan-400" />
-              {item.status}
+              {CASE_STATUS_LABEL[item.status] ?? item.status}
             </span>
+            {analyzing && (
+              <span className="ml-2 inline-flex items-center gap-1.5 text-xs text-cyan-300">
+                <IconLoader2 size={13} className="animate-spin" /> AI đang phân tích…
+              </span>
+            )}
           </div>
         </div>
 
@@ -198,6 +263,12 @@ export default function CaseDetailRoute() {
         </div>
       </div>
 
+      {actionErr && (
+        <div role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+          {actionErr}
+        </div>
+      )}
+
       {exportErr && (
         <div role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
           {exportErr}
@@ -221,9 +292,14 @@ export default function CaseDetailRoute() {
             <div className="mt-5 space-y-3">
               {PIPELINE_STEPS.map((label, idx) => {
                 const done = idx < completedSteps;
+                const running = analyzing && idx === 2;
                 return (
                   <div key={label} className="flex items-center gap-3 text-xs">
-                    {done ? (
+                    {running ? (
+                      <span className="flex size-5 items-center justify-center rounded-full border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">
+                        <IconLoader2 size={12} className="animate-spin" />
+                      </span>
+                    ) : done ? (
                       <span className="flex size-5 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
                         <IconCheck size={12} />
                       </span>
@@ -242,7 +318,20 @@ export default function CaseDetailRoute() {
           <div className={`${card} p-6`}>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-white">Danh sách ảnh gốc</h2>
-              <span className="text-xs text-slate-500">{item.images.length} tệp</span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-slate-500">{item.images.length} tệp</span>
+                {isTechnician && (
+                  <button
+                    type="button"
+                    disabled={item.is_locked}
+                    onClick={() => setUploadOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+                  >
+                    <IconUpload size={12} />
+                    Tải ảnh
+                  </button>
+                )}
+              </div>
             </div>
 
             {item.images.length === 0 ? (
@@ -259,28 +348,36 @@ export default function CaseDetailRoute() {
                         Ảnh #{img.id} ({img.width}×{img.height})
                       </span>
                       <span className="rounded bg-white/5 px-2 py-0.5 text-[10px] text-cyan-300">
-                        {img.status}
+                        {IMAGE_STATUS_LABEL[img.status] ?? img.status}
                       </span>
                     </div>
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        disabled={analyzeMutation.isPending || item.is_locked}
-                        onClick={() => analyzeMutation.mutate(img.id)}
+                        disabled={
+                          item.is_locked ||
+                          img.status === "analyzing" ||
+                          (analyzeMutation.isPending && analyzeMutation.variables === img.id)
+                        }
+                        onClick={() => {
+                          setActionErr("");
+                          analyzeMutation.mutate(img.id);
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
                       >
-                        {analyzeMutation.isPending ? (
+                        {img.status === "analyzing" ||
+                        (analyzeMutation.isPending && analyzeMutation.variables === img.id) ? (
                           <IconLoader2 size={12} className="animate-spin" />
                         ) : (
                           <IconPlayerPlay size={12} />
                         )}
-                        Phân tích AI
+                        {img.status === "analyzed" ? "Phân tích lại" : "Phân tích AI"}
                       </button>
                       {isTechnician && (
                         <button
                           type="button"
                           disabled={deleteImageMutation.isPending || item.is_locked}
-                          onClick={() => deleteImageMutation.mutate(img.id)}
+                          onClick={() => handleDeleteImage(img.id)}
                           aria-label={`Xóa ảnh ${img.id}`}
                           className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-rose-400 disabled:opacity-40"
                         >
@@ -302,7 +399,7 @@ export default function CaseDetailRoute() {
             <dl className="mt-4 space-y-3.5 text-xs">
               <div>
                 <dt className="text-[10px] tracking-[0.12em] text-slate-500">MÃ HỒ SƠ</dt>
-                <dd className="mt-1 font-semibold text-white">{item.case_code || item.name}</dd>
+                <dd className="mt-1 font-semibold text-white">{item.name}</dd>
               </div>
               <div>
                 <dt className="text-[10px] tracking-[0.12em] text-slate-500">LOẠI XÉT NGHIỆM</dt>
@@ -313,35 +410,125 @@ export default function CaseDetailRoute() {
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] tracking-[0.12em] text-slate-500">NGÀY TẠO</dt>
+                <dt className="text-[10px] tracking-[0.12em] text-slate-500">NGÀY LẤY MẪU</dt>
+                <dd className="mt-1 font-semibold text-white">
+                  {item.sample_date ? formatDate(item.sample_date) : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] tracking-[0.12em] text-slate-500">NGÀY TẠO HỒ SƠ</dt>
                 <dd className="mt-1 font-semibold text-white">{formatDate(item.created_at)}</dd>
               </div>
-            </dl>
-
-            <div className="mt-5">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="doctor-notes"
-                  className="text-[10px] tracking-[0.12em] text-slate-500"
-                >
-                  GHI CHÚ / MÔ TẢ LÂM SÀNG
-                </label>
-                {savedNote && <span className="text-[11px] text-emerald-400">Đã lưu lên server</span>}
+              <div>
+                <dt className="text-[10px] tracking-[0.12em] text-slate-500">TRẠNG THÁI XỬ LÝ</dt>
+                <dd className="mt-1">
+                  {isTechnician && !item.is_locked ? (
+                    <select
+                      value={item.status}
+                      disabled={statusMutation.isPending}
+                      onChange={(e) => {
+                        setActionErr("");
+                        statusMutation.mutate(e.target.value as Exclude<CaseStatus, "locked">);
+                      }}
+                      aria-label="Trạng thái xử lý"
+                      className={inputCls}
+                    >
+                      {(["pending", "analyzing", "completed"] as const).map((st) => (
+                        <option key={st} value={st}>
+                          {CASE_STATUS_LABEL[st]}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="font-semibold text-white">{CASE_STATUS_LABEL[item.status]}</span>
+                  )}
+                </dd>
               </div>
-              <textarea
-                id="doctor-notes"
-                rows={3}
-                disabled={item.is_locked || !isTechnician}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                onBlur={() => {
-                  if (isTechnician && notes !== (item.description ?? "")) saveNotesMutation.mutate();
-                }}
-                placeholder={isTechnician ? "Nhập ghi chú / metadata..." : "Chỉ KTV có quyền cập nhật metadata."}
-                className="mt-2 w-full rounded-xl border border-white/10 bg-[#08101d] p-3 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-500/50 disabled:opacity-60"
-              />
-            </div>
+            </dl>
           </div>
+
+          {/* Metadata mẫu bệnh phẩm (FR-08) */}
+          <form
+            className={`${card} p-6`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              setMetaMsg(null);
+              saveMetaMutation.mutate();
+            }}
+          >
+            <h2 className="text-sm font-bold text-white">Metadata mẫu bệnh phẩm</h2>
+            {!isTechnician && (
+              <p className="mt-1 text-[11px] text-slate-500">Chỉ Kỹ thuật viên được cập nhật.</p>
+            )}
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Độ phóng đại
+                <select
+                  disabled={!canEditMeta}
+                  value={meta.magnification}
+                  onChange={(e) => setMeta((m) => ({ ...m, magnification: e.target.value }))}
+                  className={`${inputCls} mt-1.5`}
+                >
+                  <option value="">— Chưa chọn —</option>
+                  {MAGNIFICATIONS.map((mg) => (
+                    <option key={mg} value={mg}>
+                      {mg}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-[11px] font-semibold text-slate-300">
+                Loại thuốc nhuộm
+                <input
+                  disabled={!canEditMeta}
+                  value={meta.stain_type}
+                  onChange={(e) => setMeta((m) => ({ ...m, stain_type: e.target.value }))}
+                  placeholder="VD: DAPI / FITC / TRITC"
+                  className={`${inputCls} mt-1.5`}
+                />
+              </label>
+            </div>
+            <label className="mt-3 block text-[11px] font-semibold text-slate-300">
+              Mô tả lâm sàng
+              <textarea
+                rows={3}
+                disabled={!canEditMeta}
+                value={meta.description}
+                onChange={(e) => setMeta((m) => ({ ...m, description: e.target.value }))}
+                placeholder="Không ghi thông tin định danh bệnh nhân."
+                className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#08101d] p-3 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-500/50 disabled:opacity-60"
+              />
+            </label>
+
+            {metaMsg && (
+              <p className={`mt-2 text-[11px] ${metaMsg.kind === "ok" ? "text-emerald-400" : "text-rose-400"}`}>
+                {metaMsg.text}
+              </p>
+            )}
+
+            {canEditMeta && (
+              <div className="mt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={!metaDirty || saveMetaMutation.isPending}
+                  onClick={() => {
+                    setMeta(metaFromCase(item));
+                    setMetaMsg(null);
+                  }}
+                  className="h-8 rounded-lg border border-white/10 px-3 text-[11px] font-semibold text-slate-300 hover:bg-white/5 disabled:opacity-40"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={!metaDirty || saveMetaMutation.isPending}
+                  className="h-8 rounded-lg bg-cyan-400 px-3 text-[11px] font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-40"
+                >
+                  {saveMetaMutation.isPending ? "Đang lưu..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            )}
+          </form>
 
           {/* Classification Summary & Rules (FR-21) */}
           <div className={`${card} p-6`}>
@@ -457,6 +644,10 @@ export default function CaseDetailRoute() {
           </div>
         </div>
       </div>
+
+      {isTechnician && (
+        <UploadModal open={uploadOpen} onOpenChange={setUploadOpen} caseId={item.id} />
+      )}
     </div>
   );
 }

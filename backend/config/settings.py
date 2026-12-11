@@ -7,9 +7,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-secret-dacn-262-cdss-key-2026")
-DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
+DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or ("dev-only-insecure-key" if DEBUG else "")
+if not SECRET_KEY:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("Thiếu DJANGO_SECRET_KEY (chỉ được bỏ trống khi DJANGO_DEBUG=1).")
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -93,11 +97,27 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-MEDIA_URL = os.environ.get("MEDIA_URL", "/media/")
-MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", str(BASE_DIR / "media")))
-FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 20 * 1024 * 1024))
+# Một thư mục gốc dùng chung với AI service (shared Docker volume):
+#   STORAGE_ROOT/uploads/...                 ảnh gốc do Django lưu (AI đọc)
+#   STORAGE_ROOT/previews/{image_id}/{dapi|red|green|composite}.png   ảnh xem trước do AI ghi
+#   STORAGE_ROOT/reports/{case_id}/...       báo cáo PDF
+STORAGE_ROOT = os.environ.get("STORAGE_ROOT", str(BASE_DIR / "storage"))
+MEDIA_URL = "/media/"  # không public: ảnh bệnh phẩm chỉ truy cập qua API có xác thực
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", str(Path(STORAGE_ROOT) / "uploads")))
+FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 200 * 1024 * 1024))
+FISH_MAX_PIXELS = int(os.environ.get("FISH_MAX_PIXELS", 64_000_000))
+# Thứ tự kênh của TIFF đa kênh (không RGB); phải trùng AI_CHANNEL_ORDER của AI service.
+FISH_CHANNEL_ORDER = os.environ.get("FISH_CHANNEL_ORDER", "dapi,green,red")
+
+# AI service: AI_ANALYZE_URL = http://ai:8001/ai/v1/analyze ; job async: <cùng gốc>/jobs/{job_id}
 AI_ANALYZE_URL = os.environ.get("AI_ANALYZE_URL", "")
+AI_JOBS_URL = os.environ.get("AI_JOBS_URL", "")
 AI_TIMEOUT = float(os.environ.get("AI_TIMEOUT", "30"))
+AI_JOB_TIMEOUT = float(os.environ.get("AI_JOB_TIMEOUT", "300"))
+AI_POLL_INTERVAL = float(os.environ.get("AI_POLL_INTERVAL", "1"))
+# Tải ảnh lên (xác nhận) => tự chạy phân tích AI; đặt 0 để tắt (chỉ phân tích khi bấm nút).
+AUTO_ANALYZE_ON_UPLOAD = os.environ.get("AUTO_ANALYZE_ON_UPLOAD", "1") == "1"
+ANALYSIS_RUN_INLINE = os.environ.get("ANALYSIS_RUN_INLINE", "0") == "1"  # chỉ dùng cho test
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -122,16 +142,15 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(days=1),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.environ.get("JWT_ACCESS_MINUTES", "60"))),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
-# Cấu hình lưu trữ tệp tin cho Module 5 và 6 (Shared Storage)
-STORAGE_ROOT = os.environ.get("STORAGE_ROOT", str(BASE_DIR / "storage"))
 REPORT_FONT_PATH = os.environ.get("REPORT_FONT_PATH", "")
 REPORT_FONT_BOLD_PATH = os.environ.get("REPORT_FONT_BOLD_PATH", "")

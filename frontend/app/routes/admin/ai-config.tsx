@@ -21,7 +21,7 @@ interface AiConfigState {
 
 const DEFAULT_CONFIG: AiConfigState = {
   segmentationModel: "Cellpose",
-  signalModel: "YOLOv8",
+  signalModel: "LoG",
   confidence: 0.75,
   nms: 0.45,
   overlapSensitivity: 5,
@@ -30,13 +30,28 @@ const DEFAULT_CONFIG: AiConfigState = {
   sharpen: true,
 };
 
-const STORAGE_KEY = "fish_admin_ai_config";
+const STORAGE_KEY = "fish_ai_config";
+
+// Khớp với pipeline trong báo cáo (Hình 3.1, mục 4.4.3): Cellpose/U-Net + Watershed, LoG/DoG.
+const SEGMENTATION_MODELS = ["Cellpose", "U-Net"];
+const SIGNAL_MODELS = [
+  { value: "LoG", label: "LoG (Laplacian of Gaussian)" },
+  { value: "DoG", label: "DoG (Difference of Gaussian)" },
+];
 
 function loadConfig(): AiConfigState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CONFIG;
-    return { ...DEFAULT_CONFIG, ...(JSON.parse(raw) as Partial<AiConfigState>) };
+    const merged = { ...DEFAULT_CONFIG, ...(JSON.parse(raw) as Partial<AiConfigState>) };
+    // Bỏ các giá trị cũ không còn hợp lệ (ví dụ YOLOv8 từ phiên bản trước).
+    if (!SEGMENTATION_MODELS.includes(merged.segmentationModel)) {
+      merged.segmentationModel = DEFAULT_CONFIG.segmentationModel;
+    }
+    if (!SIGNAL_MODELS.some((m) => m.value === merged.signalModel)) {
+      merged.signalModel = DEFAULT_CONFIG.signalModel;
+    }
+    return merged;
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -161,11 +176,17 @@ export default function AiConfigRoute() {
             Cấu hình Mô hình & Pipeline AI 🧠
           </h1>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-medium text-emerald-400">
-          <span className="size-2 rounded-full bg-emerald-400" />
-          Model: {config.signalModel} - Active
+        <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-xs font-medium text-amber-300">
+          <span className="size-2 rounded-full bg-amber-400" />
+          {config.segmentationModel} + {config.signalModel} · Bản nháp cục bộ
         </div>
       </div>
+
+      <p className="mt-4 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-200">
+        Trang này hiện chỉ lưu cấu hình trên trình duyệt của bạn, chưa được gửi tới AI Service nên
+        chưa ảnh hưởng tới kết quả phân tích của Kỹ thuật viên/Chuyên gia. Cần bổ sung API cấu hình
+        (ví dụ GET/PUT /admin/ai-config) và FR tương ứng trong báo cáo.
+      </p>
 
       {/* Top Action Buttons */}
       <div className="mt-8 grid gap-4 md:grid-cols-2">
@@ -193,7 +214,7 @@ export default function AiConfigRoute() {
           </div>
           <div>
             <div className="text-sm font-semibold text-white">Lưu thay đổi tham số</div>
-            <div className="mt-0.5 text-xs text-slate-400">Áp dụng cấu hình cho pipeline AI</div>
+            <div className="mt-0.5 text-xs text-slate-400">Lưu trên trình duyệt (chưa đồng bộ AI Service)</div>
           </div>
         </button>
       </div>
@@ -225,9 +246,11 @@ export default function AiConfigRoute() {
                 }}
                 className={selectCls}
               >
-                <option value="Cellpose">Cellpose</option>
-                <option value="StarDist">StarDist</option>
-                <option value="U-Net">U-Net</option>
+                {SEGMENTATION_MODELS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
               </select>
             </label>
 
@@ -241,9 +264,11 @@ export default function AiConfigRoute() {
                 }}
                 className={selectCls}
               >
-                <option value="YOLOv8">YOLOv8</option>
-                <option value="YOLOv9">YOLOv9</option>
-                <option value="Faster R-CNN">Faster R-CNN</option>
+                {SIGNAL_MODELS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -257,7 +282,7 @@ export default function AiConfigRoute() {
 
           <div className="mt-5 space-y-6">
             <SliderRow
-              label="Ngưỡng tin cậy (Confidence)"
+              label="Ngưỡng phát hiện đốm (LoG threshold)"
               valueText={config.confidence.toFixed(2)}
               value={config.confidence}
               min={0.1}
@@ -270,7 +295,7 @@ export default function AiConfigRoute() {
             />
 
             <SliderRow
-              label="Ngưỡng triệt tiêu (NMS)"
+              label="Ngưỡng gộp đốm chồng lấp (overlap)"
               valueText={config.nms.toFixed(2)}
               value={config.nms}
               min={0.1}

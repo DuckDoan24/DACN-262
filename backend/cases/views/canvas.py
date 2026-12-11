@@ -24,6 +24,7 @@ from ..services.canvas import (
 )
 from ..services.classification import persist_classification
 from ..services.geometry import CellIndex
+from ..services.previews import ensure_previews
 from ..services.storage import CHANNELS, preview_path
 
 TILE_SIZE = 256
@@ -50,7 +51,8 @@ class ChannelImageView(APIView):
     def get(self, request, pk, channel):
         if channel not in CHANNELS:
             raise NotFound()
-        get_object_or_404(FishImage, pk=pk)
+        image = get_object_or_404(FishImage, pk=pk)
+        ensure_previews(image)  # ảnh cũ chưa có preview: tạo bù một lần
         path = preview_path(pk, channel)
         if not path.is_file():
             raise NotFound("Chưa có ảnh xem trước cho kênh này.")
@@ -230,10 +232,18 @@ class AnnotationDraftView(APIView):
         return Response({"saved_at": draft.saved_at})
 
     def get(self, request, pk):
-        draft = AnnotationDraft.objects.filter(image_id=pk).first()
+        """404 nếu ảnh không tồn tại hoặc chưa có nháp (nháp bị xóa sau khi lưu chính thức hoặc khóa ca)."""
+        image = _image_or_404(pk)
+        draft = AnnotationDraft.objects.filter(image=image).first()
         if draft is None:
             raise NotFound("Chưa có bản nháp.")
-        return Response({"payload": draft.payload, "saved_at": draft.saved_at})
+        payload = draft.payload or {}
+        return Response({
+            "cells": payload.get("cells", []),
+            "spots": payload.get("spots", []),
+            "saved_at": draft.saved_at,
+            "payload": payload,  # giữ để tương thích bản cũ
+        })
 
 
 class AnnotationsView(APIView):
@@ -263,12 +273,13 @@ class CaseLockView(APIView):
             case = get_object_or_404(Case.objects.select_for_update(), pk=pk)
             if case.is_locked:
                 raise Conflict("Ca đã được khóa trước đó.")
-            if case.status == Case.Status.ANALYZING:
+            if FishImage.objects.filter(case=case, status=FishImage.Status.ANALYZING).exists():
                 raise Conflict("Ca đang được phân tích, chưa thể khóa.")
             if not Cell.objects.filter(image__case=case).exists():
                 raise Conflict("Ca chưa có kết quả phân tích để khóa.")
             persist_classification(case)
-            case.status = Case.Status.LOCKED
+            AnnotationDraft.objects.filter(image__case=case).delete()  # khóa ca: bỏ mọi nháp còn lại
+            case.status = Case.Status.COMPLETED  # chuyên gia xác nhận => Đã hoàn thành (và khóa)
             case.verified_by = request.user
             case.verified_at = timezone.now()
             case.save(update_fields=["status", "verified_by", "verified_at"])

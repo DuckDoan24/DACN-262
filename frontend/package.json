@@ -20,7 +20,8 @@
     "react-dom": "^19.2.7",
     "react-konva": "^19.3.2",
     "react-router": "^8.1.0",
-    "tailwind-merge": "^3.5.0"
+    "tailwind-merge": "^3.5.0",
+    "utif2": "^4.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.4",

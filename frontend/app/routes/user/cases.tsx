@@ -1,10 +1,19 @@
 import { IconArrowUpRight, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 
+import { Pagination } from "@/components/ui/pagination";
 import UploadModal from "@/components/user/UploadModal";
-import { casesApi, errorMessage, getSessionUser, type CaseItem, type CaseStatus } from "@/lib/api";
+import {
+  CASE_STATUS_LABEL,
+  casesApi,
+  errorMessage,
+  getSessionUser,
+  TEST_TYPES,
+  type CaseItem,
+  type CaseStatus,
+} from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
 
@@ -12,11 +21,13 @@ const card = "rounded-2xl border border-white/8 bg-[#0c1526]";
 const selectCls =
   "h-9 rounded-lg border border-white/10 bg-[#09111f] px-3 text-xs text-slate-200 outline-none focus:border-cyan-500/60";
 
-const STATUS_META: Record<CaseStatus, { label: string; dot: string; text: string }> = {
-  pending: { label: "Chờ xử lý", dot: "bg-amber-400", text: "text-amber-400" },
-  analyzing: { label: "Đang phân tích", dot: "bg-cyan-400", text: "text-cyan-400" },
-  completed: { label: "Đã hoàn thành", dot: "bg-emerald-400", text: "text-emerald-400" },
-  locked: { label: "Đã khóa", dot: "bg-slate-400", text: "text-slate-300" },
+const PER_PAGE = 10;
+
+const STATUS_META: Record<CaseStatus, { dot: string; text: string }> = {
+  pending: { dot: "bg-amber-400", text: "text-amber-400" },
+  analyzing: { dot: "bg-cyan-400", text: "text-cyan-400" },
+  completed: { dot: "bg-emerald-400", text: "text-emerald-400" },
+  locked: { dot: "bg-slate-400", text: "text-slate-300" },
 };
 
 export default function MyCasesRoute() {
@@ -28,19 +39,26 @@ export default function MyCasesRoute() {
   const [testType, setTestType] = useState("all");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [page, setPage] = useState(1);
 
+  // STT 11: tìm kiếm, lọc, sắp xếp và phân trang đều thực hiện phía server
   const casesQuery = useQuery({
-    queryKey: ["cases", { status: tab === "all" ? undefined : tab, q: debouncedQ }],
+    queryKey: ["cases", { tab, q: debouncedQ, testType, sortOrder, page }],
     queryFn: () =>
       casesApi.listCases({
-        ...(tab !== "all" ? { status: tab } : {}),
-        ...(debouncedQ ? { q: debouncedQ } : {}),
+        status: tab === "all" ? undefined : tab,
+        q: debouncedQ || undefined,
+        test_type: testType === "all" ? undefined : testType,
+        ordering: sortOrder === "oldest" ? "created_at" : "-created_at",
+        page,
+        per_page: PER_PAGE,
       }),
+    placeholderData: keepPreviousData,
   });
 
-  const allCases: CaseItem[] = casesQuery.data ?? [];
-  const filtered = allCases.filter((c) => (testType === "all" ? true : c.test_type === testType));
-  const rows = sortOrder === "oldest" ? [...filtered].reverse() : filtered;
+  const rows: CaseItem[] = casesQuery.data?.data ?? [];
+  const total = casesQuery.data?.meta.total ?? 0;
+  const totalPages = casesQuery.data?.meta.total_pages ?? 1;
 
   const tabs: { key: "all" | CaseStatus; label: string }[] = [
     { key: "all", label: "Tất cả ca" },
@@ -70,7 +88,10 @@ export default function MyCasesRoute() {
             />
             <input
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setPage(1);
+              }}
               placeholder="Tìm theo mã hồ sơ hoặc mô tả..."
               className="h-10 w-full rounded-xl border border-white/10 bg-[#0c1526] pr-3 pl-9 text-xs text-slate-100 outline-none placeholder:text-slate-500 focus:border-cyan-500/60"
             />
@@ -96,7 +117,10 @@ export default function MyCasesRoute() {
             <button
               key={t.key}
               type="button"
-              onClick={() => setTab(t.key)}
+              onClick={() => {
+                setTab(t.key);
+                setPage(1);
+              }}
               className={`border-b-2 pb-3 whitespace-nowrap transition-colors ${
                 active
                   ? "border-cyan-400 text-white"
@@ -114,20 +138,27 @@ export default function MyCasesRoute() {
         <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={testType}
-            onChange={(e) => setTestType(e.target.value)}
+            onChange={(e) => {
+              setTestType(e.target.value);
+              setPage(1);
+            }}
             aria-label="Loại xét nghiệm"
             className={selectCls}
           >
             <option value="all">Loại xét nghiệm (Tất cả)</option>
-            <option value="HER2">HER2</option>
-            <option value="ALK">ALK</option>
-            <option value="BCR-ABL1">BCR-ABL1</option>
-            <option value="ROS1">ROS1</option>
+            {TEST_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
           </select>
 
           <select
             value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+            onChange={(e) => {
+              setSortOrder(e.target.value as "newest" | "oldest");
+              setPage(1);
+            }}
             aria-label="Ngày tải lên"
             className={selectCls}
           >
@@ -136,7 +167,7 @@ export default function MyCasesRoute() {
           </select>
         </div>
 
-        <span className="text-xs text-slate-500">{rows.length} hồ sơ</span>
+        <span className="text-xs text-slate-500">{total.toLocaleString("en-US")} hồ sơ</span>
       </div>
 
       {/* Table */}
@@ -151,7 +182,7 @@ export default function MyCasesRoute() {
             <thead>
               <tr className="border-b border-white/5 text-[10px] tracking-[0.15em] text-slate-500">
                 <th className="px-5 py-4 font-medium">MÃ HỒ SƠ</th>
-                <th className="px-4 py-4 font-medium">MÔ TẢ / BỆNH NHÂN</th>
+                <th className="px-4 py-4 font-medium">MÔ TẢ MẪU</th>
                 <th className="px-4 py-4 font-medium">LOẠI XÉT NGHIỆM</th>
                 <th className="px-4 py-4 font-medium">SỐ ẢNH</th>
                 <th className="px-4 py-4 font-medium">TRẠNG THÁI</th>
@@ -166,10 +197,12 @@ export default function MyCasesRoute() {
                   </td>
                 </tr>
               )}
-              {!casesQuery.isPending && rows.length === 0 && (
+              {!casesQuery.isPending && rows.length === 0 && !casesQuery.isError && (
                 <tr>
                   <td colSpan={6} className="px-5 py-12 text-center text-xs text-slate-500">
-                    Chưa có ca xét nghiệm nào. Bấm &quot;Tải ảnh mới&quot; để tạo hồ sơ đầu tiên.
+                    {isTechnician
+                      ? "Chưa có ca xét nghiệm nào. Bấm “Tải ảnh mới” để tạo hồ sơ đầu tiên."
+                      : "Danh sách trống."}
                   </td>
                 </tr>
               )}
@@ -180,7 +213,7 @@ export default function MyCasesRoute() {
                     key={c.id}
                     className="border-b border-white/5 transition-colors last:border-b-0 hover:bg-white/[0.02]"
                   >
-                    <td className="px-5 py-4 text-xs font-bold text-white">{c.case_code || c.name}</td>
+                    <td className="px-5 py-4 text-xs font-bold text-white">{c.name}</td>
                     <td className="px-4 py-4 text-sm text-slate-200">
                       {c.description || "Chưa có mô tả"}
                     </td>
@@ -193,7 +226,7 @@ export default function MyCasesRoute() {
                     <td className="px-4 py-4">
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium">
                         <span className={`size-1.5 rounded-full ${meta.dot}`} />
-                        <span className={meta.text}>{meta.label}</span>
+                        <span className={meta.text}>{CASE_STATUS_LABEL[c.status]}</span>
                       </span>
                     </td>
                     <td className="px-5 py-4 text-right">
@@ -210,6 +243,12 @@ export default function MyCasesRoute() {
               })}
             </tbody>
           </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 p-4">
+          <div className="text-[11px] text-slate-500">
+            Trang {page}/{totalPages}
+          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         </div>
       </div>
 

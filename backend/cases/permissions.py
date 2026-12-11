@@ -34,7 +34,6 @@ def role_required(*roles):
 
 
 IsDoctor = role_required(DOCTOR)
-IsTechnician = role_required(TECHNICIAN)
 IsTechnicianOrDoctor = role_required(TECHNICIAN, DOCTOR)
 
 
@@ -47,3 +46,6 @@ class MethodPermissionsMixin:
     def get_permissions(self):
         classes = self.permissions_by_method.get(self.request.method, self.permission_classes)
         return [cls() for cls in classes]
+
+
+IsTechnician = role_required(TECHNICIAN)

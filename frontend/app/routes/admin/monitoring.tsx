@@ -29,6 +29,21 @@ function inferLevel(action: string): { label: "Warning" | "Info"; cls: string } 
   };
 }
 
+function PendingMetric({ label, icon }: { label: string; icon: React.ReactNode }) {
+  return (
+    <div className={`${card} p-5`}>
+      <div className="flex items-start justify-between">
+        <span className="text-xs text-slate-400">{label}</span>
+        <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-500">
+          {icon}
+        </div>
+      </div>
+      <div className="mt-3 text-3xl font-bold text-slate-600">—</div>
+      <div className="mt-3 text-[11px] text-slate-500">Chưa có API thống kê</div>
+    </div>
+  );
+}
+
 export default function MonitoringRoute() {
   useDocumentTitle("Giám sát hệ thống - FISH Admin");
   // Số liệu người dùng thật từ Backend (STT 5)
@@ -68,12 +83,22 @@ export default function MonitoringRoute() {
             Tổng quan Quản trị Hệ thống ⚙️
           </h1>
           <p className="mt-2 text-sm text-slate-400">
-            Hệ thống hoạt động ổn định. Máy chủ AI đang sẵn sàng.
+            Theo dõi tài khoản và hoạt động gần đây trên hệ thống.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-medium text-emerald-400">
-          <span className="size-2 rounded-full bg-emerald-400" />
-          All systems operational
+        <div
+          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+            userStats.isError || recentLogs.isError
+              ? "border-rose-500/30 bg-rose-500/10 text-rose-400"
+              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+          }`}
+        >
+          <span
+            className={`size-2 rounded-full ${
+              userStats.isError || recentLogs.isError ? "bg-rose-400" : "bg-emerald-400"
+            }`}
+          />
+          {userStats.isError || recentLogs.isError ? "Không kết nối được API" : "API quản trị hoạt động"}
         </div>
       </div>
 
@@ -103,59 +128,15 @@ export default function MonitoringRoute() {
           </div>
         </div>
 
-        {/* Card 2: Tổng số ảnh FISH đã xử lý (chờ Module 3-4 / AI) */}
-        <div className={`${card} p-5`}>
-          <div className="flex items-start justify-between">
-            <span className="text-xs text-slate-400">Tổng số ảnh FISH đã xử lý</span>
-            <div className="flex size-8 items-center justify-center rounded-lg border border-cyan-500/20 bg-cyan-500/10 text-cyan-400">
-              <IconPhoto size={15} />
-            </div>
-          </div>
-          <div className="mt-3 text-3xl font-bold text-white">248,642</div>
-          <div className="mt-3 text-xs text-slate-400">
-            <span className="font-medium text-emerald-400">↑ 12.5%</span> trong 30 ngày{" "}
-            <span className="text-[10px] text-slate-500">(mẫu)</span>
-          </div>
-        </div>
-
-        {/* Card 3: Dung lượng lưu trữ */}
-        <div className={`${card} p-5`}>
-          <div className="flex items-start justify-between">
-            <span className="text-xs text-slate-400">Dung lượng lưu trữ</span>
-            <div className="flex size-8 items-center justify-center rounded-lg border border-cyan-500/20 bg-cyan-500/10 text-cyan-400">
-              <IconDatabase size={15} />
-            </div>
-          </div>
-          <div className="mt-3 text-3xl font-bold text-white">8.5 TB</div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-            <div className="h-full w-[85%] rounded-full bg-blue-500" />
-          </div>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500">Đã sử dụng</span>
-            <span className="font-medium text-slate-300">85% / 10 TB</span>
-          </div>
-        </div>
-
-        {/* Card 4: Tải máy chủ AI */}
-        <div className={`${card} p-5`}>
-          <div className="flex items-start justify-between">
-            <span className="text-xs text-slate-400">Tải máy chủ AI (GPU Load)</span>
-            <div className="flex size-8 items-center justify-center rounded-lg border border-cyan-500/20 bg-cyan-500/10 text-cyan-400">
-              <IconSparkles size={15} />
-            </div>
-          </div>
-          <div className="mt-3 flex items-baseline gap-1.5">
-            <span className="text-3xl font-bold text-white">67%</span>
-            <span className="text-xs font-medium text-slate-400">VRAM</span>
-          </div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-            <div className="h-full w-[67%] rounded-full bg-amber-400" />
-          </div>
-          <div className="mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-500">Đang nhận diện tín hiệu</span>
-            <span className="font-medium text-amber-400">Ổn định</span>
-          </div>
-        </div>
+        {/*
+          Card 2–4: Admin không có quyền gọi /cases (chỉ KTV, CG) và danh sách API chưa có endpoint
+          thống kê hệ thống, nên KHÔNG hiển thị số liệu giả. Khi backend bổ sung
+          GET /admin/stats (số ảnh đã xử lý, dung lượng volume, trạng thái AI /ai/v1/health),
+          chỉ cần thay PendingMetric bằng giá trị thật.
+        */}
+        <PendingMetric label="Tổng số ảnh FISH đã xử lý" icon={<IconPhoto size={15} />} />
+        <PendingMetric label="Dung lượng lưu trữ" icon={<IconDatabase size={15} />} />
+        <PendingMetric label="Trạng thái dịch vụ AI" icon={<IconSparkles size={15} />} />
       </div>
 
       {/* Thao tác nhanh */}

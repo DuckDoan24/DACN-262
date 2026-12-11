@@ -1,8 +1,7 @@
-from django.contrib.auth.models import update_last_login
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework.exceptions import AuthenticationFailed
-from .models import User
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from .models import User, UserRole
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -27,18 +26,15 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         if not user:
             user = User.objects.filter(username__iexact=email_or_user).first()
 
-        if not user:
-            raise AuthenticationFailed("Tài khoản không tồn tại trên hệ thống.")
-
-        if not user.check_password(password):
-            raise AuthenticationFailed("Mật khẩu không chính xác.")
+        # Cùng một thông báo cho "không có tài khoản" và "sai mật khẩu" để không lộ email nào tồn tại.
+        if not user or not user.check_password(password):
+            raise AuthenticationFailed("Email hoặc mật khẩu không chính xác.")
 
         if not user.is_active:
-            raise AuthenticationFailed("Tài khoản của bạn đã bị vô hiệu hóa hoặc khóa.")
+            raise PermissionDenied("Tài khoản của bạn đã bị vô hiệu hóa hoặc khóa.")
 
         refresh = self.get_token(user)
         access_token = str(refresh.access_token)
-        update_last_login(None, user)
 
         return {
             'token': access_token,
@@ -68,7 +64,7 @@ class UserSerializer(serializers.ModelSerializer):
             'id', 'username', 'email', 'name', 'first_name', 'last_name',
             'role', 'role_display', 'phone', 'is_active', 'date_joined', 'last_login'
         ]
-        read_only_fields = ['id', 'username', 'role', 'is_active', 'date_joined', 'last_login']
+        read_only_fields = ['id', 'date_joined', 'last_login']
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -115,20 +111,30 @@ class UserCreateSerializer(serializers.ModelSerializer):
 
 class UserUpdateSerializer(serializers.ModelSerializer):
     """
-    STT 8: Serializer cập nhật thông tin tài khoản (PUT/PATCH /admin/users/{id}).
+    STT 8: Serializer cập nhật thông tin tài khoản (PUT/PATCH /admin/users/{id}). Trạng thái Active/Inactive chỉ đổi qua /status.
     """
     name = serializers.CharField(required=False)
+    # Đặt lại mật khẩu (tùy chọn): bỏ trống hoặc "" = giữ nguyên mật khẩu hiện tại.
+    password = serializers.CharField(write_only=True, required=False, allow_blank=True, min_length=6, trim_whitespace=False)
 
     class Meta:
         model = User
-        fields = ['name', 'email', 'role', 'phone', 'is_active']
+        fields = ['name', 'email', 'role', 'phone', 'password']
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exclude(pk=self.instance.pk).exists():
+            raise serializers.ValidationError("Địa chỉ email này đã được sử dụng.")
+        return value
 
     def update(self, instance, validated_data):
         name = validated_data.pop('name', None)
+        password = validated_data.pop('password', '')
         if name is not None:
             parts = name.strip().split()
             instance.first_name = parts[0] if parts else ''
             instance.last_name = ' '.join(parts[1:]) if len(parts) > 1 else ''
+        if password:
+            instance.set_password(password)  # băm mật khẩu; super().update() sẽ lưu. Không bao giờ lưu/trả về bản rõ
         return super().update(instance, validated_data)
 
 

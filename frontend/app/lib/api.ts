@@ -1,8 +1,10 @@
 /**
  * Lớp gọi API cho backend Django `accounts`.
  *
- *   Auth : POST /auth/login | POST /auth/logout | GET /auth/me | POST /auth/refresh
- *   Admin: GET|POST /admin/users | PATCH /admin/users/{id}/status | GET /admin/audit-logs
+ * Quy ước chung (theo fish-cdss-api-list.xlsx, áp dụng cho CẢ Admin Flow và User Flow):
+ *   - Tiền tố /api/v1, KHÔNG có dấu "/" ở cuối đường dẫn.
+ *   - API danh sách trả { data, meta: { page, per_page, total } }, phân trang bằng page/per_page.
+ *   - Ảnh được định danh trực tiếp bằng /images/{id} (không lồng dưới /cases).
  *
  * Base URL lấy từ VITE_API_BASE_URL (mặc định "/api/v1").
  */
@@ -20,7 +22,7 @@ export type RoleCode = "AD" | "CG" | "KTV";
 
 export const ROLE_LABEL: Record<RoleCode, string> = {
   AD: "Admin",
-  CG: "Bác sĩ",
+  CG: "Chuyên gia y tế",
   KTV: "Kỹ thuật viên",
 };
 
@@ -71,9 +73,10 @@ export interface Paginated<T> {
 /* Lưu phiên đăng nhập                                                 */
 /* ------------------------------------------------------------------ */
 
-const ACCESS_KEY = "fish_admin_access";
-const REFRESH_KEY = "fish_admin_refresh";
-const USER_KEY = "fish_admin_user";
+// Phiên dùng chung cho mọi vai trò (AD, CG, KTV).
+const ACCESS_KEY = "fish_access";
+const REFRESH_KEY = "fish_refresh";
+const USER_KEY = "fish_user";
 
 function read(key: string): string | null {
   try {
@@ -144,6 +147,9 @@ function flatten(value: unknown): string[] {
 }
 
 function buildMessage(data: unknown, status: number): string {
+  if (status === 413) return "Tệp vượt quá dung lượng cho phép.";
+  if (status === 415) return "Định dạng tệp không được hỗ trợ (chỉ nhận .tif, .tiff, .png).";
+  if (status === 423) return "Ca xét nghiệm đã bị khóa, không thể chỉnh sửa.";
   if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
   if (status >= 500) return "Máy chủ gặp lỗi. Vui lòng thử lại sau.";
   if (typeof data === "string") {
@@ -172,6 +178,11 @@ interface RequestOptions {
   body?: unknown;
   /** false cho các endpoint công khai (login, refresh). */
   auth?: boolean;
+  /**
+   * false: 401 KHÔNG bị coi là hết phiên (không refresh, không đá về /login).
+   * Dùng cho endpoint mà 401 mang nghĩa nghiệp vụ, ví dụ sai mật khẩu hiện tại.
+   */
+  sessionOn401?: boolean;
 }
 
 function buildUrl(path: string, params?: Params): string {
@@ -217,7 +228,7 @@ function refreshAccessToken(): Promise<boolean> {
 async function request<T>(
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
-  { params, body, auth = true }: RequestOptions = {},
+  { params, body, auth = true, sessionOn401 = true }: RequestOptions = {},
   allowRefresh = true,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -236,9 +247,9 @@ async function request<T>(
     throw new ApiError(0, null, "Không thể kết nối tới máy chủ. Vui lòng thử lại.");
   }
 
-  if (res.status === 401 && auth) {
+  if (res.status === 401 && auth && sessionOn401) {
     if (allowRefresh && (await refreshAccessToken())) {
-      return request<T>(method, path, { params, body, auth }, false);
+      return request<T>(method, path, { params, body, auth, sessionOn401 }, false);
     }
     // Phiên hết hạn và không làm mới được: đăng xuất và về trang đăng nhập.
     clearSession();
@@ -289,7 +300,11 @@ export const authApi = {
     new_password: string;
     new_password_confirmation: string;
   }): Promise<{ message: string }> {
-    return request<{ message: string }>("POST", "/auth/change-password", { body });
+    // Backend trả 401 khi sai mật khẩu hiện tại: hiển thị lỗi, không đăng xuất người dùng.
+    return request<{ message: string }>("POST", "/auth/change-password", {
+      body,
+      sessionOn401: false,
+    });
   },
 
   /** POST /auth/logout — hủy refresh token trên server (lỗi mạng cũng vẫn đăng xuất cục bộ). */
@@ -345,6 +360,7 @@ export interface UpdateUserBody {
   email?: string;
   role?: RoleCode;
   phone?: string;
+  password?: string;
   is_active?: boolean;
 }
 
@@ -422,14 +438,44 @@ export interface FishImageItem {
   created_at: string;
 }
 
+export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
+  pending: "Chờ xử lý",
+  analyzing: "Đang phân tích",
+  completed: "Đã hoàn thành",
+  locked: "Đã khóa",
+};
+
+export const IMAGE_STATUS_LABEL: Record<FishImageItem["status"], string> = {
+  uploaded: "Đã tải lên",
+  analyzing: "Đang phân tích",
+  analyzed: "Đã phân tích",
+  failed: "Phân tích lỗi",
+};
+
+export const MAGNIFICATIONS = ["40x", "63x", "100x"] as const;
+export const TEST_TYPES = ["HER2", "ALK", "BCR-ABL1", "ROS1"] as const;
+
+/** Định dạng tệp và dung lượng tối đa được chấp nhận khi tải ảnh (FR-09). */
+export const UPLOAD_ACCEPT = ".png,.tif,.tiff";
+export const UPLOAD_MAX_MB = 200;
+
+export function validateUploadFile(file: File): string | null {
+  if (!/\.(png|tiff?)$/i.test(file.name)) {
+    return `Tệp "${file.name}" sai định dạng (chỉ nhận .tif, .tiff, .png).`;
+  }
+  if (file.size > UPLOAD_MAX_MB * 1024 * 1024) {
+    return `Tệp "${file.name}" vượt quá ${UPLOAD_MAX_MB} MB.`;
+  }
+  return null;
+}
+
 export interface CaseItem {
   id: number;
-  case_code: string;
+  /** Mã mẫu, duy nhất (FR-07). */
   name: string;
   description: string | null;
   test_type: string;
   sample_date: string | null;
-  sample_collected_at: string | null;
   magnification: string | null;
   stain_type: string | null;
   status: CaseStatus;
@@ -527,6 +573,21 @@ export interface AddSpotResponse {
 
 export type ChannelName = "composite" | "dapi" | "green" | "red";
 
+/** Tải nhị phân có kèm token; trả null nếu 404 (chưa có dữ liệu). */
+async function fetchBlob(path: string, params?: Params, allowRefresh = true): Promise<Blob | null> {
+  const headers: Record<string, string> = {};
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(buildUrl(path, params), { method: "GET", headers });
+  if (res.status === 401 && allowRefresh && (await refreshAccessToken())) {
+    return fetchBlob(path, params, false);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiError(res.status, null, `Tải dữ liệu thất bại (${res.status}).`);
+  return res.blob();
+}
+
 async function fetchBlobUrl(
   path: string,
   params?: Params,
@@ -558,7 +619,14 @@ async function requestMultipart<T>(path: string, formData: FormData, allowRefres
     return requestMultipart<T>(path, formData, false);
   }
   const text = await res.text();
-  const data = text ? (JSON.parse(text) as unknown) : null;
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
   if (!res.ok) throw new ApiError(res.status, data, buildMessage(data, res.status));
   return data as T;
 }
@@ -598,74 +666,132 @@ async function downloadFile(
   URL.revokeObjectURL(url);
 }
 
+export interface ListCasesParams {
+  q?: string;
+  status?: CaseStatus;
+  /** Lọc theo loại xét nghiệm — cần backend hỗ trợ tham số này. */
+  test_type?: string;
+  /** "-created_at" (mới nhất) | "created_at" (cũ nhất) — cần backend hỗ trợ (DRF OrderingFilter). */
+  ordering?: string;
+  page?: number;
+  per_page?: number;
+}
+
+export interface CreateCaseBody {
+  name: string;
+  test_type: string;
+  sample_date: string;
+  description?: string;
+}
+
+export interface UpdateCaseBody {
+  description?: string;
+  magnification?: string | null;
+  stain_type?: string | null;
+  expected_result?: string | null;
+}
+
+export interface AnalysisStatus {
+  image_id: number;
+  status: "pending" | "running" | "done" | "failed";
+  progress?: number;
+  error?: string | null;
+}
+
 export const casesApi = {
-  listCases(params: { status?: string; q?: string } = {}): Promise<CaseItem[]> {
-    return request<CaseItem[]>("GET", "/cases/", { params });
+  /** STT 11 — GET /cases */
+  async listCases(params: ListCasesParams = {}): Promise<Paginated<CaseItem>> {
+    const res = await request<Paginated<CaseItem>>("GET", "/cases", { params: { ...params } });
+    return withTotalPages(res);
   },
 
-  createCase(body: {
-    case_code: string;
-    name?: string;
-    description?: string;
-    test_type?: string;
-  }): Promise<CaseItem> {
-    return request<CaseItem>("POST", "/cases/", { body });
+  /** STT 12 — POST /cases */
+  createCase(body: CreateCaseBody): Promise<CaseItem> {
+    return request<CaseItem>("POST", "/cases", { body });
   },
 
+  /** STT 13 — GET /cases/{id} */
   getCase(id: number): Promise<CaseItem> {
-    return request<CaseItem>("GET", `/cases/${id}/`);
+    return request<CaseItem>("GET", `/cases/${id}`);
   },
 
-  updateCase(id: number, body: { description?: string; test_type?: string }): Promise<CaseItem> {
-    return request<CaseItem>("PATCH", `/cases/${id}/`, { body });
+  /** STT 14 — PATCH /cases/{id} (FR-08) */
+  updateCase(id: number, body: UpdateCaseBody): Promise<CaseItem> {
+    return request<CaseItem>("PATCH", `/cases/${id}`, { body });
   },
 
+  /** STT 15 — PATCH /cases/{id}/status */
+  updateCaseStatus(id: number, status: Exclude<CaseStatus, "locked">): Promise<CaseItem> {
+    return request<CaseItem>("PATCH", `/cases/${id}/status`, { body: { status } });
+  },
+
+  /** STT 17 — POST /cases/{caseId}/images (multipart, trường `file`) */
   uploadImage(caseId: number, file: File): Promise<FishImageItem> {
     const fd = new FormData();
-    fd.append("original_file", file);
-    return requestMultipart<FishImageItem>(`/cases/${caseId}/images/`, fd);
+    fd.append("file", file);
+    return requestMultipart<FishImageItem>(`/cases/${caseId}/images`, fd);
   },
 
-  deleteImage(caseId: number, imgId: number): Promise<void> {
-    return request<void>("DELETE", `/cases/${caseId}/images/${imgId}/`);
+  /** STT 20 — DELETE /images/{id} */
+  deleteImage(imageId: number): Promise<void> {
+    return request<void>("DELETE", `/images/${imageId}`);
   },
 
-  analyzeImage(caseId: number, imgId: number): Promise<unknown> {
-    return request<unknown>("POST", `/cases/${caseId}/images/${imgId}/analyze/`);
+  /** STT 21 — POST /images/{id}/analyze (202: job đã vào hàng đợi) */
+  analyzeImage(imageId: number): Promise<AnalysisStatus> {
+    return request<AnalysisStatus>("POST", `/images/${imageId}/analyze`);
   },
 
+  /** STT 22 — GET /images/{id}/analysis-status */
+  getAnalysisStatus(imageId: number): Promise<AnalysisStatus> {
+    return request<AnalysisStatus>("GET", `/images/${imageId}/analysis-status`);
+  },
+
+  /** STT 24 */
   getCanvas(imageId: number): Promise<CanvasPayload> {
     return request<CanvasPayload>("GET", `/images/${imageId}/canvas`);
   },
 
+  /** STT 25 */
   fetchChannelImageUrl(imageId: number, channel: ChannelName): Promise<string | null> {
     return fetchBlobUrl(`/images/${imageId}/channels/${channel}`);
   },
 
+  /** STT 25 — dạng Blob. null = chưa có ảnh xem trước (thường do ảnh chưa được AI phân tích). */
+  fetchChannelImageBlob(imageId: number, channel: ChannelName): Promise<Blob | null> {
+    return fetchBlob(`/images/${imageId}/channels/${channel}`);
+  },
+
+  /** STT 27 */
   addSpot(imageId: number, position: CanvasPoint, color: "green" | "red"): Promise<AddSpotResponse> {
     return request<AddSpotResponse>("POST", `/images/${imageId}/spots`, {
       body: { position, color },
     });
   },
 
+  /** STT 28 */
   deleteSpot(spotId: number): Promise<void> {
     return request<void>("DELETE", `/spots/${spotId}`);
   },
 
+  /** STT 30 */
   updateCell(cellId: number, points: CanvasPoint[]): Promise<CanvasCell> {
     return request<CanvasCell>("PATCH", `/cells/${cellId}`, {
       body: { position: { type: "polygon", points } },
     });
   },
 
+  /** STT 31 */
   excludeCell(cellId: number): Promise<CanvasCell> {
     return request<CanvasCell>("DELETE", `/cells/${cellId}`);
   },
 
+  /** STT 32 */
   restoreCell(cellId: number): Promise<CanvasCell> {
     return request<CanvasCell>("POST", `/cells/${cellId}/restore`);
   },
 
+  /** STT 33 */
   saveAnnotationsDraft(
     imageId: number,
     payload: AnnotationsPayload,
@@ -675,33 +801,44 @@ export const casesApi = {
     });
   },
 
-  getAnnotationsDraft(
+  /** Đọc bản nháp (đi kèm STT 33). Trả null nếu chưa có nháp. */
+  async getAnnotationsDraft(
     imageId: number,
-  ): Promise<{ payload: AnnotationsPayload; saved_at: string }> {
-    return request<{ payload: AnnotationsPayload; saved_at: string }>(
-      "GET",
-      `/images/${imageId}/annotations/draft`,
-    );
+  ): Promise<{ payload: AnnotationsPayload; saved_at: string } | null> {
+    try {
+      return await request<{ payload: AnnotationsPayload; saved_at: string }>(
+        "GET",
+        `/images/${imageId}/annotations/draft`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
   },
 
+  /** STT 34 */
   saveAnnotations(imageId: number, payload: AnnotationsPayload): Promise<CanvasPayload> {
     return request<CanvasPayload>("PUT", `/images/${imageId}/annotations`, {
       body: payload,
     });
   },
 
+  /** STT 35 */
   lockCase(caseId: number): Promise<CaseItem> {
     return request<CaseItem>("POST", `/cases/${caseId}/lock`);
   },
 
+  /** STT 36 */
   getSummary(caseId: number): Promise<CaseSummary> {
     return request<CaseSummary>("GET", `/cases/${caseId}/summary`);
   },
 
+  /** STT 37 */
   getClassificationRules(caseId: number): Promise<ClassificationRule> {
     return request<ClassificationRule>("GET", `/cases/${caseId}/classification-rules`);
   },
 
+  /** STT 38 */
   updateClassificationRules(
     caseId: number,
     body: ClassificationRule,
@@ -709,14 +846,12 @@ export const casesApi = {
     return request<ClassificationRule>("PUT", `/cases/${caseId}/classification-rules`, { body });
   },
 
+  /** STT 39 */
   classifyCase(caseId: number): Promise<CaseSummary> {
     return request<CaseSummary>("POST", `/cases/${caseId}/classify`);
   },
 
-  exportCsv(caseId: number): Promise<void> {
-    return downloadFile(`/cases/${caseId}/export-csv/`, `case_${caseId}.csv`);
-  },
-
+  /** STT 44 — GET /cases/{id}/export?format=&scope= */
   exportCaseData(
     caseId: number,
     format: "csv" | "json",

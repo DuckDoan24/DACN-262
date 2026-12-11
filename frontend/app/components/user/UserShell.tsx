@@ -30,7 +30,7 @@ export default function UserShell() {
 
   const user = getSessionUser();
   if (user?.role === "AD") return <Navigate to="/monitoring" replace />;
-  const displayName = user?.name || user?.email || "Bác sĩ Minh Anh";
+  const displayName = user?.name || user?.email || "Người dùng";
   const roleTitle = user ? (ROLE_LABEL[user.role] ?? user.role_display) : "Chuyên gia y tế";
   const navItems = user?.role === "KTV" ? NAV.filter((item) => item.to !== "/reports") : NAV;
 
@@ -91,13 +91,6 @@ export default function UserShell() {
             </NavLink>
           ))}
 
-          <Link
-            to="/"
-            className="mt-1 flex shrink-0 items-center gap-3 rounded-lg border border-white/8 px-3 py-2 text-xs text-slate-400 transition-colors hover:border-white/25 hover:text-white"
-          >
-            <IconArrowLeft size={15} />
-            Về Landing Page
-          </Link>
         </nav>
 
         <div className="mt-auto hidden border-t border-white/5 p-4 md:block">

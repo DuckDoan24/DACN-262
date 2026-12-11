@@ -29,9 +29,11 @@ import {
   adminApi,
   ApiError,
   errorMessage,
+  getSessionUser,
   ROLE_LABEL,
   type ApiUser,
   type RoleCode,
+  type UpdateUserBody,
 } from "@/lib/api";
 import { formatDate, formatLastLogin, initials } from "@/lib/format";
 import { useDebouncedValue, useDocumentTitle } from "@/lib/hooks";
@@ -136,10 +138,13 @@ export default function UsersRoute() {
     email: "",
     role: "KTV" as RoleCode,
     phone: "",
+    password: "",
+    confirm_password: "",
     is_active: true,
   });
   const [editError, setEditError] = useState("");
   const [actionError, setActionError] = useState("");
+  const currentUserId = getSessionUser()?.id;
 
   // STT 5: danh sách có tìm kiếm + phân trang phía server
   const list = useQuery({
@@ -186,7 +191,7 @@ export default function UsersRoute() {
 
   // STT 8: cập nhật tài khoản
   const updateUser = useMutation({
-    mutationFn: ({ id, body }: { id: number; body: typeof editForm }) =>
+    mutationFn: ({ id, body }: { id: number; body: UpdateUserBody }) =>
       adminApi.updateUser(id, body),
     onSuccess: () => {
       refresh();
@@ -225,6 +230,8 @@ export default function UsersRoute() {
       email: user.email,
       role: user.role,
       phone: user.phone ?? "",
+      password: "",
+      confirm_password: "",
       is_active: user.is_active,
     });
   }
@@ -233,6 +240,10 @@ export default function UsersRoute() {
     event.preventDefault();
     if (!editUser) return;
     setEditError("");
+    if (editForm.password !== editForm.confirm_password) {
+      setEditError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
     updateUser.mutate({
       id: editUser.id,
       body: {
@@ -240,6 +251,7 @@ export default function UsersRoute() {
         email: editForm.email.trim(),
         role: editForm.role,
         phone: editForm.phone.trim(),
+        password: editForm.password,
         is_active: editForm.is_active,
       },
     });
@@ -431,8 +443,15 @@ export default function UsersRoute() {
                       <button
                         type="button"
                         onClick={() => handleToggle(u)}
-                        disabled={toggleStatus.isPending}
-                        title={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
+                        // Không cho Admin tự khóa chính mình (tránh mất quyền truy cập hệ thống).
+                        disabled={toggleStatus.isPending || u.id === currentUserId}
+                        title={
+                          u.id === currentUserId
+                            ? "Không thể khóa tài khoản đang đăng nhập"
+                            : u.is_active
+                              ? "Khóa tài khoản"
+                              : "Mở khóa tài khoản"
+                        }
                         aria-label={u.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
                         className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white/5 hover:text-white disabled:opacity-40"
                       >
@@ -510,9 +529,9 @@ export default function UsersRoute() {
                   <option value="" disabled>
                     Chọn vai trò
                   </option>
+                  {/* UC Tạo tài khoản: Admin chỉ cấp tài khoản Chuyên gia y tế / Kỹ thuật viên */}
                   <option value="CG">{ROLE_LABEL.CG}</option>
                   <option value="KTV">{ROLE_LABEL.KTV}</option>
-                  <option value="AD">{ROLE_LABEL.AD}</option>
                 </select>
               </label>
               <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
@@ -578,7 +597,7 @@ export default function UsersRoute() {
               Chỉnh sửa tài khoản
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-400">
-              Cập nhật họ tên, email, số điện thoại và phân quyền của nhân sự.
+              Cập nhật họ tên, email, số điện thoại, mật khẩu và phân quyền của nhân sự.
             </DialogDescription>
           </DialogHeader>
           <form className="px-6 pt-6 pb-8 sm:px-8" onSubmit={handleUpdate}>
@@ -620,7 +639,7 @@ export default function UsersRoute() {
                 >
                   <option value="CG">{ROLE_LABEL.CG}</option>
                   <option value="KTV">{ROLE_LABEL.KTV}</option>
-                  <option value="AD">{ROLE_LABEL.AD}</option>
+                  {editUser?.role === "AD" && <option value="AD">{ROLE_LABEL.AD}</option>}
                 </select>
               </label>
               <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
@@ -631,6 +650,26 @@ export default function UsersRoute() {
                   value={editForm.phone}
                   onChange={(e) => setEditForm((c) => ({ ...c, phone: e.target.value }))}
                   placeholder="+84 9xx xxx xxx"
+                  className={dialogField}
+                />
+              </label>
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                Mật khẩu
+                <input
+                  maxLength={120}
+                  value={editForm.password}
+                  onChange={(e) => setEditForm((c) => ({ ...c, password: e.target.value }))}
+                  placeholder="Để trống nếu không muốn thay đổi"
+                  className={dialogField}
+                />
+              </label>
+              <label className="flex flex-col gap-2 text-[13px] font-semibold text-slate-200">
+                Xác nhận mật khẩu
+                <input
+                  maxLength={120}
+                  value={editForm.confirm_password}
+                  onChange={(e) => setEditForm((c) => ({ ...c, confirm_password: e.target.value }))}
+                  placeholder=""
                   className={dialogField}
                 />
               </label>

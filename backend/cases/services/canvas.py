@@ -5,6 +5,7 @@ from ..exceptions import CaseLocked
 from ..models import AnnotationDraft, Case, Cell, FishImage, Spot
 from ..serializers import CellSerializer, FishImageSerializer, SpotSerializer, check_in_image
 from .geometry import CellIndex
+from .previews import ensure_previews
 from .storage import available_channels
 
 
@@ -31,7 +32,7 @@ def canvas_payload(image: FishImage) -> dict:
         "image": FishImageSerializer(image).data,
         "case_status": image.case.status,
         "is_locked": image.case.is_locked,
-        "channels": available_channels(image.id),
+        "channels": (ensure_previews(image), available_channels(image.id))[1],
         "cells": CellSerializer(cells_qs(image), many=True).data,
         "spots": SpotSerializer(Spot.objects.filter(image=image).order_by("id"), many=True).data,
         "draft_saved_at": draft.saved_at if draft else None,
