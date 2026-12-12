@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate } from "react-router";
 import AdminShell from "@/components/admin/AdminShell";
 import UserShell from "@/components/user/UserShell";
 import AiConfigRoute from "@/routes/admin/ai-config";
+import AdminCasesRoute from "@/routes/admin/cases";
 import LogsRoute from "@/routes/admin/logs";
 import MonitoringRoute from "@/routes/admin/monitoring";
 import UsersRoute from "@/routes/admin/users";
@@ -21,6 +22,7 @@ export const router = createBrowserRouter([
     element: <AdminShell />,
     children: [
       { path: "/users", element: <UsersRoute /> },
+      { path: "/admin-cases", element: <AdminCasesRoute /> },
       { path: "/logs", element: <LogsRoute /> },
       { path: "/monitoring", element: <MonitoringRoute /> },
       { path: "/ai-config", element: <AiConfigRoute /> },

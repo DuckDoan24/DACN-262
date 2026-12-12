@@ -1,6 +1,7 @@
 import {
   IconActivity,
   IconArrowLeft,
+  IconFolders,
   IconKey,
   IconLayoutDashboard,
   IconListDetails,
@@ -18,6 +19,7 @@ import { initials } from "@/lib/format";
 
 const NAV = [
   { to: "/users", label: "Quản lý người dùng", icon: IconUsers },
+  { to: "/admin-cases", label: "Quản lý ca xét nghiệm", icon: IconFolders },
   { to: "/logs", label: "Nhật ký", icon: IconListDetails },
 ];
 

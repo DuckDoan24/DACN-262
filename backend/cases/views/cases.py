@@ -17,7 +17,7 @@ from config.pagination import paginate
 from ..audit import log
 from ..exceptions import CaseLocked, UnsupportedFileType
 from ..models import Case, FishImage
-from ..permissions import IsTechnician, IsTechnicianOrDoctor, MethodPermissionsMixin
+from ..permissions import IsTechnician, IsAdmin, IsTechnicianOrDoctor, AllRole, MethodPermissionsMixin
 from ..serializers import (
     CaseMetadataSerializer,
     CaseSerializer,
@@ -130,7 +130,7 @@ def _auto_analyze(image):
 class CaseListCreateView(MethodPermissionsMixin, APIView):
     """GET /cases (KTV, CG) | POST /cases (KTV)"""
 
-    permission_classes = [IsTechnicianOrDoctor]
+    permission_classes = [AllRole]
     permissions_by_method = {"POST": [IsTechnician]}
 
     def get(self, request):
@@ -170,10 +170,10 @@ class CaseListCreateView(MethodPermissionsMixin, APIView):
 
 
 class CaseDetailView(MethodPermissionsMixin, APIView):
-    """GET (KTV, CG) | PATCH metadata (KTV) | DELETE (KTV)"""
+    """GET (KTV, CG) | PATCH metadata (KTV) | DELETE (KTV, AD)"""
 
-    permission_classes = [IsTechnicianOrDoctor]
-    permissions_by_method = {"PATCH": [IsTechnician], "DELETE": [IsTechnician]}
+    permission_classes = [AllRole]
+    permissions_by_method = {"PATCH": [IsTechnician], "DELETE": [IsAdmin]}
 
     def get(self, request, pk):
         return Response(CaseSerializer(get_object_or_404(Case, pk=pk)).data)
@@ -189,7 +189,6 @@ class CaseDetailView(MethodPermissionsMixin, APIView):
 
     def delete(self, request, pk):
         case = get_object_or_404(Case, pk=pk)
-        _ensure_unlocked(case)
         images = list(case.images.all())
         case.delete()
         for image in images:

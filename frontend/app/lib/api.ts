@@ -416,7 +416,41 @@ export const adminApi = {
     });
     return withTotalPages(res);
   },
+
+  async listCases(params: ListAdminCasesParams = {}): Promise<Paginated<AdminCaseItem>> {
+    const res = await request<Paginated<AdminCaseItem>>("GET", "/cases", {
+      params: { ...params },
+    });
+    return withTotalPages(res);
+  },
+
+  deleteCase(id: number): Promise<void> {
+    return request<void>("DELETE", `/cases/${id}`);
+  },
 };
+
+export interface ListAdminCasesParams {
+  q?: string;
+  status?: CaseStatus;
+  page?: number;
+  per_page?: number;
+}
+
+/** Dòng trong bảng quản lý ca của Admin. */
+export interface AdminCaseItem {
+  id: number;
+  /** Mã mẫu. */
+  name: string;
+  test_type: string;
+  sample_date: string | null;
+  status: CaseStatus;
+  is_locked: boolean;
+  /** Số ảnh thuộc ca (nếu backend trả). */
+  image_count?: number;
+  /** Tên người tạo (nếu backend trả). */
+  created_by_name?: string | null;
+  created_at: string;
+}
 
 /* ------------------------------------------------------------------ */
 /* Cases, Images, Canvas & Reports (Module 3 - 6)                      */

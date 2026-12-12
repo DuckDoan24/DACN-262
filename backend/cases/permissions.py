@@ -1,6 +1,6 @@
 from rest_framework.permissions import BasePermission
 
-TECHNICIAN, DOCTOR = "technician", "doctor"
+TECHNICIAN, DOCTOR, ADMIN = "technician", "doctor", "admin"
 
 ROLE_ALIASES = {
     "technician": ["technician", "KTV"],
@@ -35,6 +35,7 @@ def role_required(*roles):
 
 IsDoctor = role_required(DOCTOR)
 IsTechnicianOrDoctor = role_required(TECHNICIAN, DOCTOR)
+AllRole = role_required(TECHNICIAN, DOCTOR, ADMIN)
 
 
 class MethodPermissionsMixin:
@@ -49,3 +50,4 @@ class MethodPermissionsMixin:
 
 
 IsTechnician = role_required(TECHNICIAN)
+IsAdmin = role_required(ADMIN)
