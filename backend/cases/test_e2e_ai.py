@@ -65,3 +65,39 @@ class AiServiceEndToEnd(TestCase):
         s = c.get(f"/api/v1/images/{image_id}/analysis-summary").data
         self.assertEqual(s["total_cells"], 9)
         self.assertEqual(s["excluded_cells"], 1)                 # nhân chạm mép ảnh
+
+
+@unittest.skipUnless(URL, "AI_E2E_URL chưa được đặt")
+@override_settings(AI_ANALYZE_URL=URL, ANALYSIS_RUN_INLINE=True, AI_TIMEOUT=120, AUTO_ANALYZE_ON_UPLOAD=False)
+class ZStackEndToEnd(TestCase):
+    def test_zstack_previews_identical_between_django_and_ai(self):
+        import cv2
+        import sys
+        sys.path.insert(0, os.environ.get("AI_SERVICE_DIR", "../ai_service"))
+        from tests.synth import make_fish
+        from PIL import Image
+        from cases.services.storage import preview_path
+
+        chans, nuclei, _ = make_fish()
+        # z-stack DAPI 9 lát không metadata (trục 'I'): lát 0 nhòe, lát 4 nét
+        stack = []
+        for z in range(9):
+            d = abs(z - 4)
+            img = chans["dapi"].astype(np.float32)
+            stack.append((cv2.GaussianBlur(img, (0, 0), 6 * d) * (1 - 0.07 * d) if d else img).astype(np.uint16))
+        buf = BytesIO()
+        tifffile.imwrite(buf, np.stack(stack))
+
+        tech = User.objects.create_user("t", "t@x.test", "secret1", role=UserRole.TECHNICIAN)
+        c = APIClient()
+        c.force_authenticate(tech)
+        case_id = c.post("/api/v1/cases", {"name": "Z", "test_type": "x", "sample_date": "2026-01-01"}, format="json").data["id"]
+        up = c.post(f"/api/v1/cases/{case_id}/images", {"file": SimpleUploadedFile("z.tif", buf.getvalue())}, format="multipart")
+        self.assertEqual(up.status_code, 201, up.data)
+        image_id = up.data["id"]
+        before = {ch: np.asarray(Image.open(preview_path(image_id, ch))) for ch in ("dapi", "composite")}
+
+        self.assertEqual(c.post(f"/api/v1/images/{image_id}/analyze").data["status"], "done")
+        for ch, arr in before.items():
+            self.assertTrue(np.array_equal(arr, np.asarray(Image.open(preview_path(image_id, ch)))), ch)
+        self.assertLessEqual(abs(Cell.objects.filter(image_id=image_id).count() - len(nuclei)), 1)

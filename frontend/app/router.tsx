@@ -24,8 +24,6 @@ export const router = createBrowserRouter([
       { path: "/users", element: <UsersRoute /> },
       { path: "/admin-cases", element: <AdminCasesRoute /> },
       { path: "/logs", element: <LogsRoute /> },
-      { path: "/monitoring", element: <MonitoringRoute /> },
-      { path: "/ai-config", element: <AiConfigRoute /> },
     ],
   },
   {

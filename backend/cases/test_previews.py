@@ -110,3 +110,40 @@ class PreviewOnUploadTests(TestCase):
             preview_path(image_id, ch).unlink()
         call_command("generate_previews")
         self.assertEqual(self._channels(image_id), ["composite", "dapi", "green", "red"])
+
+
+class ZStackPreviewTests(PreviewOnUploadTests):
+    """Kế thừa setUp/_upload; chỉ chạy các test z-stack (test cha cũng chạy lại, chấp nhận được vì nhanh)."""
+
+    def _stack(self, planes, **kw):
+        arr = np.zeros((planes, 48, 64), np.uint16)
+        for z in range(planes):
+            arr[z] = 500
+            arr[z, 20:28, 6 * z:6 * z + 6] = 40000  # mỗi lát một ô sáng ở vị trí khác nhau
+        buf = BytesIO()
+        tifffile.imwrite(buf, arr, **kw)
+        return SimpleUploadedFile("z.tif", buf.getvalue())
+
+    def test_untagged_multipage_tiff_is_projected_not_first_plane(self):
+        r = self._upload(self._stack(9))
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self._channels(r.data["id"]), ["composite", "dapi"])
+        with Image.open(preview_path(r.data["id"], "dapi")) as im:
+            arr = np.asarray(im)
+        bright_cols = np.flatnonzero((arr > 128).any(axis=0))
+        self.assertGreaterEqual(len(bright_cols), 8 * 6 - 6)   # đủ ô sáng của các lát (nếu chỉ lấy lát 0 sẽ chỉ có 6 cột)
+
+    def test_focus_and_invalid_mode(self):
+        with override_settings(FISH_ZSTACK_MODE="focus"):
+            self.assertEqual(self._upload(self._stack(9)).status_code, 201)
+        with override_settings(FISH_ZSTACK_MODE="bogus"):
+            self.assertEqual(self._upload(self._stack(9)).status_code, 415)
+        self.assertEqual(FishImage.objects.count(), 1)   # lần lỗi được hoàn tác
+
+    def test_few_untagged_pages_are_channels(self):
+        r = self._upload(self._stack(3, photometric="minisblack"))
+        self.assertEqual(self._channels(r.data["id"]), ["composite", "dapi", "green", "red"])
+
+    def test_large_file_within_limit(self):
+        with override_settings(FISH_IMAGE_MAX_SIZE=10 * 1024 * 1024):
+            self.assertEqual(self._upload(self._stack(9)).status_code, 201)
