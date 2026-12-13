@@ -1,0 +1,29 @@
+# Lớp chồng bật Cellpose cho dịch vụ AI:
+#   docker compose -f docker-compose.yml -f docker-compose.cellpose.yml up -d --build
+services:
+  ai:
+    build:
+      context: ./ai_service
+      args:
+        REQUIREMENTS: requirements-cellpose.txt
+        TORCH_INDEX: https://download.pytorch.org/whl/cpu     # bỏ dòng này nếu dùng GPU (cần PyTorch bản CUDA)
+    environment:
+      AI_SEGMENTER: cellpose
+      AI_SYNC_TIMEOUT: "300"
+      CELLPOSE_LOCAL_MODELS_PATH: /models
+    volumes:
+      - cellpose-models:/models         # model tải về (~1 GB) được giữ lại khi tạo lại container
+    # GPU NVIDIA (cần NVIDIA Container Toolkit; đồng thời đặt AI_CELLPOSE_GPU=1 trong .env):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+  backend:
+    environment:
+      AI_TIMEOUT: "300"
+
+volumes:
+  cellpose-models:

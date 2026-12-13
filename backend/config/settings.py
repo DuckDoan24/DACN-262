@@ -38,6 +38,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # phục vụ static của trang quản trị Django khi chạy bằng gunicorn
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -47,6 +48,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
 AUTH_USER_MODEL = "accounts.User"
 
 TEMPLATES = [
@@ -104,7 +106,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGE_ROOT = os.environ.get("STORAGE_ROOT", str(BASE_DIR / "storage"))
 MEDIA_URL = "/media/"  # không public: ảnh bệnh phẩm chỉ truy cập qua API có xác thực
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", str(Path(STORAGE_ROOT) / "uploads")))
-FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 200 * 1024 * 1024))  # Z-stack 16-bit dễ > 100 MB
+FISH_IMAGE_MAX_SIZE = int(os.environ.get("FISH_IMAGE_MAX_SIZE", 256 * 1024 * 1024))  # Z-stack 16-bit dễ > 100 MB
 # Z-stack: dồn về 2D (max | focus | mean). Phải trùng AI_ZSTACK_MODE / AI_I_AXIS_CHANNEL_MAX / AI_MAX_VOXELS của AI service.
 FISH_ZSTACK_MODE = os.environ.get("FISH_ZSTACK_MODE", "max")
 FISH_I_AXIS_CHANNEL_MAX = int(os.environ.get("FISH_I_AXIS_CHANNEL_MAX", "4"))
@@ -154,6 +156,8 @@ SIMPLE_JWT = {
 }
 
 CORS_ALLOW_ALL_ORIGINS = DEBUG
+# Cần khi dùng trang quản trị Django sau proxy/HTTPS, ví dụ https://cdss.example.com
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()]
 
 REPORT_FONT_PATH = os.environ.get("REPORT_FONT_PATH", "")

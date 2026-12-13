@@ -17,3 +17,5 @@ shapely==2.2.0
 sqlparse==0.6.1
 tzdata==2026.6
 tifffile>=2024.1
+gunicorn>=23.0,<24
+whitenoise>=6.7,<7

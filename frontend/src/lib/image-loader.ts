@@ -22,7 +22,7 @@ export type BackgroundResult =
   | { kind: "ok"; source: HTMLImageElement | HTMLCanvasElement; revoke: () => void }
   | { kind: "error"; reason: string };
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "");
 
 /** Đường dẫn media tương đối ("/media/...") phải trỏ về máy chủ API chứ không phải dev server của Vite. */
 export function resolveMediaUrl(url: string): string {

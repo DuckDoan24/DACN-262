@@ -1,0 +1,89 @@
+# FISH CDSS: PostgreSQL + backend Django + dịch vụ AI + giao diện React (nginx).  Chạy:  docker compose up -d --build
+# Cấu hình đọc từ tệp .env cạnh tệp này (xem .env.example).
+name: fish-cdss
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fish_db}
+      POSTGRES_USER: ${POSTGRES_USER:-fish}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Hãy đặt POSTGRES_PASSWORD trong tệp .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai:
+    build:
+      context: ./ai_service
+    restart: unless-stopped
+    environment:
+      STORAGE_ROOT: /data
+      AI_SEGMENTER: ${AI_SEGMENTER:-classical}
+      AI_CELLPOSE_GPU: ${AI_CELLPOSE_GPU:-0}
+      # Hai biến dưới PHẢI trùng giá trị FISH_* của backend, nên dùng chung một biến ở đây:
+      AI_CHANNEL_ORDER: ${CHANNEL_ORDER:-dapi,green,red}
+      AI_ZSTACK_MODE: ${ZSTACK_MODE:-max}
+    volumes:
+      - storage:/data
+    expose:
+      - "8001"          # chỉ mạng nội bộ; không công bố ra ngoài (giữa hai dịch vụ chưa có xác thực)
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Hãy đặt DJANGO_SECRET_KEY trong tệp .env}
+      DJANGO_DEBUG: "0"
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # Giao diện gọi API qua nginx (cùng origin) nên không cần CORS; chỉ cần khi chạy `npm run dev` (cổng 5173).
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      # 1 = backend tự gửi ảnh đi phân tích ngay khi nhận (frontend build với CLIENT_AUTO_ANALYZE=0 để khỏi gọi lại)
+      AUTO_ANALYZE_ON_UPLOAD: ${AUTO_ANALYZE_ON_UPLOAD:-1}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+      POSTGRES_DB: ${POSTGRES_DB:-fish_db}
+      POSTGRES_USER: ${POSTGRES_USER:-fish}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      STORAGE_ROOT: /data
+      AI_ANALYZE_URL: http://ai:8001/ai/v1/analyze
+      AI_TIMEOUT: ${AI_TIMEOUT:-120}
+      FISH_CHANNEL_ORDER: ${CHANNEL_ORDER:-dapi,green,red}
+      FISH_ZSTACK_MODE: ${ZSTACK_MODE:-max}
+      FISH_IMAGE_MAX_SIZE: ${FISH_IMAGE_MAX_SIZE:-268435456}
+    volumes:
+      - storage:/data
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+
+  # Giao diện React: build tĩnh bằng Vite, phục vụ bằng nginx và chuyển tiếp /api, /admin-panel, /static tới backend.
+  # Mở http://localhost:${FRONTEND_PORT:-80}. Cấu hình nginx (kể cả client_max_body_size 300m) nằm ở frontend/nginx.conf.
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # 0: backend đã tự phân tích (AUTO_ANALYZE_ON_UPLOAD=1) → frontend không gọi /analyze lần nữa.
+        # Nếu đặt AUTO_ANALYZE_ON_UPLOAD=0 ở backend thì đặt CLIENT_AUTO_ANALYZE=1 để giao diện tự gọi phân tích.
+        VITE_CLIENT_AUTO_ANALYZE: ${CLIENT_AUTO_ANALYZE:-0}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+
+volumes:
+  pgdata:
+  storage:
